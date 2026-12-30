@@ -21,6 +21,7 @@ Open `white-room/index.html` in a web browser. No install and no server needed.
 | Space | Hold in the air to glide |
 | F | Grab or drop the metal box with the magnet |
 | G | Near the brazier: take fire. With a flame: set fire to grass, thorns, or wood in front of you. |
+| M | Turn sound on or off |
 | R | Reset the room |
 
 ## Goals
@@ -38,6 +39,18 @@ A taken flame lasts 25 seconds. The bar above the player shows the time left.
 - Grass, thorns, and wood burn out after a few seconds. Burnt thorns and burnt wood can be passed.
 - Burning things make hot air. Hot air lifts the open glider while you are above the fire.
 
+## Sound
+
+The prototype makes its own simple sounds in the browser. It needs no sound files.
+
+- Steps when you walk on the ground.
+- Fire crackle when a fire burns or when you carry a flame.
+- Wind in the room. The wind gets louder when you glide and in hot air.
+- A burn-out sound when a burning thing turns to ash.
+- A short chime when you reach a goal.
+
+Sound starts after you press a key. Press M to turn it on or off.
+
 ## Plan at a glance
 
 | Phase | Weeks | Goal |
@@ -50,6 +63,6 @@ A taken flame lasts 25 seconds. The bar above the player shows the time left.
 
 ## What is in the prototype so far
 
-Weeks 1 to 4 of the plan: walk, jump, climb, stamina, glide, the magnet, and fire.
+Weeks 1 to 4 of the plan: walk, jump, climb, stamina, glide, the magnet, fire, and simple sound.
 Fire spreads on grass and wood. Hot air lifts the glider.
-Enemies, the trial, and sound are not built yet.
+Enemies and the trial are not built yet.
