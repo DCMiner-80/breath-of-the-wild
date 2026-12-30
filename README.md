@@ -2,11 +2,29 @@
 
 An open-world adventure game in the spirit of Zelda: Breath of the Wild, where you can go anywhere and solve problems with the world itself.
 
-**Status:** design stage. No playable game yet.
+**Status:** Phase 0 white-room prototype. One gray room. Walk, climb, glide, and use a magnet.
 
 ## What is here
 
+- [White-room prototype](white-room/index.html): a playable single-file prototype. Open it in a browser. Use the keyboard.
 - [White-room production plan](docs/white-room-plan.md): game summary, pillars, tools and rules, team, and the full 64-week build plan in five phases (Phase 0 to Phase 4).
+
+## Play the prototype
+
+Open `white-room/index.html` in a web browser. No install and no server needed.
+
+| Key | Action |
+|---|---|
+| A / D | Move left and right |
+| W or Space | Jump |
+| E | Hold near a wall to climb. W / S go up or down. Space jumps off. |
+| Space | Hold in the air to glide |
+| F | Grab or drop the metal box with the magnet |
+| R | Reset the room |
+
+Goal: climb the tall wall, glide across the gap, and reach the high ledge.
+Bonus: pull the metal box under the high shelf, stand on it, and jump onto the shelf.
+Climbing and gliding use stamina. The ring above the player shows it.
 
 ## Plan at a glance
 
@@ -18,6 +36,8 @@ An open-world adventure game in the spirit of Zelda: Breath of the Wild, where y
 | Phase 3: Content build | 29-52 | Build the other 4 regions, 52 trials, 4 dungeons, story, and quests. |
 | Phase 4: Polish and launch | 53-64 | Balance, fix bugs, tune speed, test, and launch. |
 
-## Next step
+## What is in the prototype so far
 
-Build the Phase 0 white room: walk, climb, glide, stamina, fire, and a simple magnet in one gray test room.
+Week 1 and week 2 of the plan: walk, jump, climb, stamina, and glide.
+The magnet from week 3 is in as a simple version.
+Fire, enemies, and the trial are not built yet.

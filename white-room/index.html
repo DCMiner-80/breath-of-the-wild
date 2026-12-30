@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Breath of the Wild — White Room</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%;
+    background: #0f1114; color: #c9d0da;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  body { display: grid; place-items: center; }
+  #wrap { position: relative; line-height: 0; }
+  canvas { display: block; background: #202226; border-radius: 6px; }
+
+  #hud {
+    position: absolute; left: 14px; top: 12px; line-height: 1.45;
+    pointer-events: none; user-select: none;
+  }
+  #title { font-size: 13px; font-weight: 800; letter-spacing: 2px; color: #e6ebf2; }
+  #title span { font-weight: 500; letter-spacing: 0.5px; color: #8b93a0; margin-left: 6px; }
+  #keys { margin-top: 8px; font-size: 12px; color: #b3bcc8; }
+  #keys div { margin: 2px 0; }
+  kbd {
+    display: inline-block; min-width: 20px; text-align: center;
+    padding: 1px 5px; margin: 0 1px;
+    background: #2c3138; border: 1px solid #454c56; border-bottom-width: 2px;
+    border-radius: 4px; color: #e6ebf2; font: 600 11px/1.4 ui-monospace, Consolas, monospace;
+  }
+
+  #goal {
+    position: absolute; left: 14px; bottom: 12px; font-size: 12px; line-height: 1.5;
+    color: #b3bcc8; pointer-events: none; user-select: none;
+  }
+  #goal b { color: #ffd166; font-weight: 700; }
+
+  #banner {
+    position: absolute; left: 50%; top: 13%;
+    transform: translateX(-50%);
+    padding: 12px 22px; text-align: center; line-height: 1.4;
+    background: rgba(14, 16, 20, 0.86); border: 1px solid #3d444e; border-radius: 12px;
+    font-size: 19px; font-weight: 700; color: #ffe2a8;
+    pointer-events: none; user-select: none; white-space: nowrap;
+  }
+  #banner small { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 500; color: #9aa3ae; }
+  #banner.hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="960" height="540"></canvas>
+
+  <div id="hud">
+    <div id="title">WHITE ROOM <span>Phase 0 prototype</span></div>
+    <div id="keys">
+      <div><kbd>A</kbd><kbd>D</kbd> move &nbsp;·&nbsp; <kbd>W</kbd> or <kbd>Space</kbd> jump</div>
+      <div><kbd>E</kbd> hold near a wall to climb, <kbd>W</kbd>/<kbd>S</kbd> go up or down, <kbd>Space</kbd> jump off</div>
+      <div><kbd>Space</kbd> hold in the air to glide</div>
+      <div><kbd>F</kbd> grab or drop the metal box</div>
+      <div><kbd>R</kbd> reset the room</div>
+    </div>
+  </div>
+
+  <div id="goal">
+    Goal: reach the <b>high ledge</b>.<br>
+    Bonus: stand on the high shelf with the metal box.
+  </div>
+
+  <div id="banner" class="hidden"></div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const banner = document.getElementById('banner');
+
+  const VIEW_W = 960, VIEW_H = 540;
+  const STEP = 1 / 60;
+
+  // ---------- tuning ----------
+  const RUN = 260;          // walk speed
+  const AIR = 250;          // air speed
+  const JUMP = 640;         // jump push
+  const GRAV = 1800;
+  const CLIMB_SPEED = 150;
+  const CLIMB_DRAIN = 20;   // stamina per second while climbing
+  const GLIDE_FALL = 90;    // top falling speed with the glider open
+  const GLIDE_DRAIN = 16;   // stamina per second while gliding
+  const REGEN = 45;         // stamina per second on the ground
+  const MAG_RANGE = 340;    // how far the magnet reaches
+  const MAG_SPEED = 460;    // how fast the held box moves
+  const BOX_HOLD = 84;      // how far in front of the player the box floats
+
+  // ---------- world ----------
+  const WORLD_W = 2600, WORLD_H = 760, GROUND_Y = 600;
+
+  const solids = [
+    { x: 0,    y: GROUND_Y, w: WORLD_W, h: WORLD_H - GROUND_Y },   // floor
+    { x: 180,  y: 470,      w: 160,     h: 20,  name: 'shelf' },   // bonus shelf
+    { x: 720,  y: 200,      w: 80,      h: 400, climb: true, name: 'wall' }, // climb wall
+    { x: 1060, y: 300,      w: 90,      h: 20,  name: 'rest' },    // rest platform
+    { x: 1340, y: 360,      w: 460,     h: 40,  name: 'ledge' },   // goal ledge
+  ];
+
+  const P = { w: 28, h: 44 };
+  const START = { x: 150, y: GROUND_Y - P.h };
+  const BOX_START = { x: 420, y: GROUND_Y - 60 };
+
+  const player = {
+    x: START.x, y: START.y, w: P.w, h: P.h,
+    vx: 0, vy: 0,
+    onGround: true, climbing: false, gliding: false,
+    climbWall: null, climbSide: 1,
+    facing: 1, stamina: 100,
+  };
+  const box = { x: BOX_START.x, y: BOX_START.y, w: 60, h: 60, vx: 0, vy: 0, held: false };
+
+  const playerCols = solids.concat(box);  // the player can stand on the box
+  const boxCols = solids;                 // the box only hits the room
+
+  const cam = { x: 0, y: WORLD_H - VIEW_H };
+  let goalLedge = false, goalShelf = false;
+
+  // ---------- input ----------
+  const keys = new Set();
+  const pressed = new Set();
+  const HANDLED = new Set([
+    'KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyE', 'KeyF', 'KeyR',
+    'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space',
+  ]);
+
+  window.addEventListener('keydown', (e) => {
+    if (HANDLED.has(e.code)) e.preventDefault();
+    if (!keys.has(e.code)) pressed.add(e.code);
+    keys.add(e.code);
+  });
+  window.addEventListener('keyup', (e) => keys.delete(e.code));
+  window.addEventListener('blur', () => keys.clear());
+
+  // ---------- helpers ----------
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const approach = (v, t, d) => (v < t ? Math.min(v + d, t) : Math.max(v - d, t));
+  const overlaps = (a, b) =>
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+  function moveX(body, dx, cols) {
+    body.x += dx;
+    let hit = false;
+    for (const s of cols) {
+      if (overlaps(body, s)) {
+        if (dx > 0) body.x = s.x - body.w;
+        else if (dx < 0) body.x = s.x + s.w;
+        hit = true;
+      }
+    }
+    return hit;
+  }
+
+  function moveY(body, dy, cols) {
+    body.y += dy;
+    let hit = false, ground = false;
+    for (const s of cols) {
+      if (overlaps(body, s)) {
+        if (dy > 0) { body.y = s.y - body.h; ground = true; }
+        else if (dy < 0) { body.y = s.y + s.h; }
+        hit = true;
+      }
+    }
+    return { hit, ground };
+  }
+
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+
+  // ---------- room state ----------
+  function resetRoom() {
+    Object.assign(player, {
+      x: START.x, y: START.y, vx: 0, vy: 0,
+      onGround: true, climbing: false, gliding: false,
+      climbWall: null, climbSide: 1, facing: 1, stamina: 100,
+    });
+    Object.assign(box, { x: BOX_START.x, y: BOX_START.y, vx: 0, vy: 0, held: false });
+    goalLedge = false;
+    goalShelf = false;
+    updateBanner();
+  }
+
+  function updateBanner() {
+    if (goalLedge) {
+      banner.innerHTML =
+        'You reached the high ledge.' +
+        (goalShelf ? ' Bonus done too.' : '') +
+        '<br><small>Press R to reset the room.</small>';
+      banner.classList.remove('hidden');
+    } else if (goalShelf) {
+      banner.innerHTML =
+        'Bonus done: the box shelf.<br><small>Now reach the high ledge. Press R to reset.</small>';
+      banner.classList.remove('hidden');
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+
+  function checkGoals() {
+    if (!player.onGround) return;
+    const feet = player.y + player.h;
+    const cx = player.x + player.w / 2;
+    if (Math.abs(feet - 360) < 3 && cx > 1340 && cx < 1800) goalLedge = true;
+    if (Math.abs(feet - 470) < 3 && cx > 180 && cx < 340) goalShelf = true;
+    if (goalLedge || goalShelf) updateBanner();
+  }
+
+  // ---------- magnet ----------
+  function toggleMagnet() {
+    if (box.held) {
+      box.held = false;
+      box.vx *= 0.25;
+      box.vy *= 0.25;
+      return;
+    }
+    const dx = (player.x + player.w / 2) - (box.x + box.w / 2);
+    const dy = (player.y + player.h / 2) - (box.y + box.h / 2);
+    if (Math.hypot(dx, dy) <= MAG_RANGE) {
+      box.held = true;
+      box.vx = 0;
+      box.vy = 0;
+    }
+  }
+
+  function stepBox(dt) {
+    const b = box;
+    if (b.held) {
+      const tx = player.x + player.w / 2 + player.facing * BOX_HOLD;
+      const ty = player.y + player.h / 2 - 6;
+      const vx = clamp((tx - (b.x + b.w / 2)) * 12, -MAG_SPEED, MAG_SPEED);
+      const vy = clamp((ty - (b.y + b.h / 2)) * 12, -MAG_SPEED, MAG_SPEED);
+      moveX(b, vx * dt, boxCols);
+      b.x = clamp(b.x, 0, WORLD_W - b.w);
+      moveY(b, vy * dt, boxCols);
+      b.vx = vx;
+      b.vy = vy;
+      const dx = (player.x + player.w / 2) - (b.x + b.w / 2);
+      const dy = (player.y + player.h / 2) - (b.y + b.h / 2);
+      if (Math.hypot(dx, dy) > MAG_RANGE + 140) b.held = false;
+    } else {
+      b.vy = Math.min(b.vy + GRAV * dt, 950);
+      if (moveX(b, b.vx * dt, boxCols)) b.vx = 0;
+      const res = moveY(b, b.vy * dt, boxCols);
+      if (res.hit) b.vy = 0;
+      if (res.ground) b.vx = approach(b.vx, 0, 2000 * dt);
+    }
+  }
+
+  // ---------- climb ----------
+  function tryGrabWall() {
+    const probe = { x: player.x - 6, y: player.y - 2, w: player.w + 12, h: player.h + 4 };
+    let best = null, bestD = Infinity;
+    for (const s of solids) {
+      if (!s.climb || !overlaps(probe, s)) continue;
+      if (player.onGround && player.y + player.h <= s.y + 2) continue; // standing on top
+      const d = Math.abs((player.x + player.w / 2) - (s.x + s.w / 2));
+      if (d < bestD) { bestD = d; best = s; }
+    }
+    if (!best) return;
+    player.climbing = true;
+    player.climbWall = best;
+    player.vy = 0;
+    player.vx = 0;
+    player.gliding = false;
+    player.onGround = false;
+    if (player.x + player.w / 2 < best.x + best.w / 2) {
+      player.x = best.x - player.w;
+      player.climbSide = 1;   // wall is on the right
+    } else {
+      player.x = best.x + best.w;
+      player.climbSide = -1;  // wall is on the left
+    }
+    player.facing = player.climbSide;
+  }
+
+  function stepClimb(dt) {
+    const k = keys;
+    const wall = player.climbWall;
+
+    // jump off the wall
+    if (pressed.has('Space')) {
+      player.climbing = false;
+      player.climbWall = null;
+      player.vy = -540;
+      player.vx = -player.climbSide * 220;
+      return;
+    }
+
+    const probe = { x: player.x - 8, y: player.y - 2, w: player.w + 16, h: player.h + 4 };
+    const stillOn = k.has('KeyE') && player.stamina > 0 && overlaps(probe, wall);
+    if (!stillOn) {
+      player.climbing = false;
+      player.climbWall = null;
+      return;
+    }
+
+    const up = k.has('KeyW') || k.has('ArrowUp');
+    const down = k.has('KeyS') || k.has('ArrowDown');
+    const dir = (down ? 1 : 0) - (up ? 1 : 0);
+
+    if (dir !== 0) {
+      const dy = dir * CLIMB_SPEED * dt;
+      const test = { x: player.x, y: player.y + dy, w: player.w, h: player.h };
+      const blocked = solids.some((s) => s !== wall && overlaps(test, s));
+      if (!blocked) player.y += dy;
+    }
+    player.stamina -= CLIMB_DRAIN * dt;
+
+    // climb over the top and stand on it
+    if (dir < 0 && player.y + player.h <= wall.y + 2) {
+      if (player.climbSide === 1) player.x = wall.x + 6;
+      else player.x = wall.x + wall.w - player.w - 6;
+      player.y = wall.y - player.h;
+      player.climbing = false;
+      player.climbWall = null;
+      player.onGround = true;
+      player.vy = 0;
+      player.vx = 0;
+    }
+  }
+
+  // ---------- move ----------
+  function stepMove(dt) {
+    const k = keys;
+    const axis =
+      (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) -
+      (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    if (axis !== 0) player.facing = axis;
+
+    if (player.onGround) {
+      player.vx = approach(player.vx, axis * RUN, 4000 * dt);
+    } else {
+      const target = axis !== 0 ? axis * AIR : player.vx; // keep momentum in the air
+      player.vx = approach(player.vx, target, 900 * dt);
+    }
+
+    // jump
+    if (player.onGround && (pressed.has('KeyW') || pressed.has('ArrowUp') || pressed.has('Space'))) {
+      player.vy = -JUMP;
+      player.onGround = false;
+    }
+
+    // glide
+    player.gliding = false;
+    if (!player.onGround && k.has('Space') && player.vy > -80 && player.stamina > 0) {
+      player.gliding = true;
+      player.stamina -= GLIDE_DRAIN * dt;
+    }
+
+    player.vy += GRAV * dt;
+    if (player.gliding && player.vy > GLIDE_FALL) player.vy = GLIDE_FALL;
+    player.vy = Math.min(player.vy, 950);
+
+    if (moveX(player, player.vx * dt, playerCols)) player.vx = 0;
+    player.x = clamp(player.x, 0, WORLD_W - player.w); // room walls
+    const res = moveY(player, player.vy * dt, playerCols);
+    player.onGround = res.ground;
+    if (res.hit) player.vy = 0;
+  }
+
+  // ---------- main step ----------
+  function step(dt) {
+    if (pressed.has('KeyR')) resetRoom();
+    if (pressed.has('KeyF')) toggleMagnet();
+
+    if (!player.climbing && keys.has('KeyE') && player.stamina > 5) tryGrabWall();
+
+    if (player.climbing) stepClimb(dt);
+    else stepMove(dt);
+
+    stepBox(dt);
+
+    if (player.onGround && !player.climbing) {
+      player.stamina = Math.min(100, player.stamina + REGEN * dt);
+    }
+    player.stamina = Math.max(0, player.stamina);
+
+    checkGoals();
+
+    // safety net: never fall out of the world
+    if (player.y > WORLD_H + 120) resetRoom();
+
+    // camera
+    const tx = clamp(player.x + player.w / 2 - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+    const ty = clamp(player.y + player.h / 2 - VIEW_H / 2 - 10, 0, WORLD_H - VIEW_H);
+    const s = 1 - Math.exp(-6 * dt);
+    cam.x += (tx - cam.x) * s;
+    cam.y += (ty - cam.y) * s;
+
+    pressed.clear();
+  }
+
+  // ---------- render ----------
+  function sign(text, x, y, color) {
+    ctx.fillStyle = color || '#7f8794';
+    ctx.font = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(text, x, y);
+  }
+
+  function drawPlayer() {
+    const cx = player.x + player.w / 2;
+    const cy = player.y + player.h / 2;
+
+    if (player.gliding) {
+      ctx.fillStyle = '#cdd5e0';
+      ctx.beginPath();
+      ctx.moveTo(cx - 38, cy - 32);
+      ctx.quadraticCurveTo(cx, cy - 54, cx + 38, cy - 32);
+      ctx.quadraticCurveTo(cx, cy - 26, cx - 38, cy - 32);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(205, 213, 224, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 32, cy - 31);
+      ctx.lineTo(cx, cy - 20);
+      ctx.lineTo(cx + 32, cy - 31);
+      ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (player.facing < 0) ctx.scale(-1, 1);
+    ctx.fillStyle = '#e6ebf2';
+    roundRect(ctx, -14, -22, 28, 44, 9);
+    ctx.fill();
+    ctx.fillStyle = '#aab3bf';
+    ctx.fillRect(-14, 6, 28, 6);
+    ctx.fillStyle = '#242a32';
+    ctx.fillRect(3, -13, 6, 7);
+    ctx.restore();
+
+    // stamina ring
+    if (player.stamina < 99.5 || player.climbing || player.gliding) {
+      const sx = cx, sy = player.y - 18, r = 13;
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      const frac = clamp(player.stamina / 100, 0, 1);
+      ctx.strokeStyle = frac > 0.4 ? '#7bd88f' : frac > 0.15 ? '#f0c15a' : '#ef6a5e';
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+  }
+
+  function drawBox() {
+    const b = box;
+    const pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
+    const bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
+    const dist = Math.hypot(pcx - bcx, pcy - bcy);
+
+    if (b.held) {
+      ctx.strokeStyle = 'rgba(159, 211, 255, 0.6)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(pcx, pcy);
+      ctx.lineTo(bcx, bcy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (dist <= MAG_RANGE) {
+      ctx.strokeStyle = 'rgba(159, 211, 255, 0.22)';
+      ctx.lineWidth = 3;
+      roundRect(ctx, b.x - 8, b.y - 8, b.w + 16, b.h + 16, 12);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#9aa4b0';
+    roundRect(ctx, b.x, b.y, b.w, b.h, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#69727e';
+    ctx.lineWidth = 3;
+    roundRect(ctx, b.x, b.y, b.w, b.h, 6);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(40, 46, 54, 0.32)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(b.x + 11, b.y + 11);
+    ctx.lineTo(b.x + b.w - 11, b.y + b.h - 11);
+    ctx.moveTo(b.x + b.w - 11, b.y + 11);
+    ctx.lineTo(b.x + 11, b.y + b.h - 11);
+    ctx.stroke();
+
+    ctx.fillStyle = '#d6dde6';
+    for (const [ox, oy] of [[9, 9], [b.w - 9, 9], [9, b.h - 9], [b.w - 9, b.h - 9]]) {
+      ctx.beginPath();
+      ctx.arc(b.x + ox, b.y + oy, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function render() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = '#202226';
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    ctx.save();
+    ctx.translate(-cam.x, -cam.y);
+
+    // soft grid on the back wall
+    ctx.strokeStyle = '#262a30';
+    ctx.lineWidth = 2;
+    const gx0 = Math.floor(cam.x / 200) * 200;
+    for (let x = gx0; x <= cam.x + VIEW_W + 200; x += 200) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD_H); ctx.stroke();
+    }
+    for (let y = 0; y <= WORLD_H; y += 200) {
+      ctx.beginPath(); ctx.moveTo(cam.x - 20, y); ctx.lineTo(cam.x + VIEW_W + 20, y); ctx.stroke();
+    }
+
+    // faint room name on the back wall
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+    ctx.font = '900 150px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('WHITE ROOM', 1300, 150);
+
+    // hints written in the room
+    sign('A / D  move      W  jump', 300, 580);
+    sign('Hold F  pull metal', 450, 518, '#a4adba');
+    sign('Hold E  climb', 760, 180, '#a4adba');
+    sign('Hold Space in air  glide', 1000, 250, '#a4adba');
+    sign('HIGH LEDGE', 1530, 282, '#c9a35a');
+
+    // solids
+    for (const s of solids) {
+      if (s.climb) {
+        ctx.fillStyle = '#555c67';
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        ctx.fillStyle = '#69717d';
+        ctx.fillRect(s.x, s.y, s.w, 5);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+        ctx.lineWidth = 2;
+        for (let y = s.y + 28; y < s.y + s.h - 10; y += 22) {
+          ctx.beginPath();
+          ctx.moveTo(s.x + 12, y);
+          ctx.lineTo(s.x + s.w - 12, y);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+        ctx.fillRect(s.x, s.y, 4, s.h);
+        ctx.fillRect(s.x + s.w - 4, s.y, 4, s.h);
+      } else {
+        ctx.fillStyle = '#3d424a';
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        ctx.fillStyle = '#626a76';
+        ctx.fillRect(s.x, s.y, s.w, 4);
+      }
+    }
+
+    // bonus star on the shelf
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(260, 443);
+    ctx.lineTo(269, 452);
+    ctx.lineTo(260, 461);
+    ctx.lineTo(251, 452);
+    ctx.closePath();
+    ctx.fill();
+
+    // goal flag on the high ledge
+    ctx.fillStyle = '#8e96a3';
+    ctx.fillRect(1528, 292, 4, 68);
+    ctx.fillStyle = '#ffb454';
+    ctx.beginPath();
+    ctx.moveTo(1532, 294);
+    ctx.lineTo(1570, 306);
+    ctx.lineTo(1532, 318);
+    ctx.closePath();
+    ctx.fill();
+
+    drawBox();
+    drawPlayer();
+
+    ctx.restore();
+  }
+
+  // ---------- boot ----------
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = VIEW_W * dpr;
+  canvas.height = VIEW_H * dpr;
+
+  function fit() {
+    const s = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
+    canvas.style.width = VIEW_W * s + 'px';
+    canvas.style.height = VIEW_H * s + 'px';
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  // small debug hook for tests and tuning
+  window.__whiteRoom = {
+    player, box,
+    state: () => ({
+      x: player.x, y: player.y, vx: player.vx, vy: player.vy,
+      onGround: player.onGround, climbing: player.climbing, gliding: player.gliding,
+      stamina: Math.round(player.stamina), facing: player.facing,
+      box: { x: box.x, y: box.y, held: box.held },
+      goalLedge, goalShelf,
+    }),
+  };
+
+  let last = performance.now();
+  let acc = 0;
+  function frame(now) {
+    acc += Math.min(0.1, (now - last) / 1000);
+    last = now;
+    let guard = 0;
+    while (acc >= STEP && guard++ < 8) {
+      step(STEP);
+      acc -= STEP;
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+  resetRoom();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
