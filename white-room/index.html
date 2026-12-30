@@ -166,7 +166,7 @@
     keys.add(e.code);
   });
   window.addEventListener('keyup', (e) => keys.delete(e.code));
-  window.addEventListener('blur', () => keys.clear());
+  window.addEventListener('blur', () => { keys.clear(); pressed.clear(); });
 
   // ---------- helpers ----------
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -369,6 +369,10 @@
     goalShelf = false;
     goalFire = false;
     sound.stepTimer = 0;
+    sound.windLevel = 0;
+    sound.fireLevel = 0;
+    if (sound.windGain) sound.windGain.gain.value = 0;
+    if (sound.fireGain) sound.fireGain.gain.value = 0;
     updateBanner();
   }
 
