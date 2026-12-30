@@ -2,7 +2,7 @@
 
 An open-world adventure game in the spirit of Zelda: Breath of the Wild, where you can go anywhere and solve problems with the world itself.
 
-**Status:** Phase 0 white-room prototype. One gray room. Walk, climb, glide, use a magnet, and use fire.
+**Status:** Phase 0 white-room prototype. One gray room. Walk, climb, glide, use a magnet, use fire, and hear simple sound.
 
 ## What is here
 
@@ -63,6 +63,6 @@ Sound starts after you press a key. Press M to turn it on or off.
 
 ## What is in the prototype so far
 
-Weeks 1 to 4 of the plan: walk, jump, climb, stamina, glide, the magnet, fire, and simple sound.
+Weeks 1 to 4 of the plan are built: walk, jump, climb, stamina, glide, the magnet, and fire. Simple sound is also in.
 Fire spreads on grass and wood. Hot air lifts the glider.
-Enemies and the trial are not built yet.
+Week 5 (one enemy and one short trial) is next. Enemies and the trial are not built yet.

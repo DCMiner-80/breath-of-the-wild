@@ -291,7 +291,7 @@ Finish every core tool and rule. Build the map and save tools. Make one full reg
 - 2 designers: systems, region layout, content, pacing.
 - 2 programmers: tools, physics, map, save, level editor.
 - 2 artists: region look, enemies, effects for new tools.
-- 1 programmer: tools, physics, map, save, level editor.
+- 1 sound designer: effects for new tools and weather, region ambience.
 - 1 writer: region names, quest text, hints, journals.
 - 1 tester: weekly play tests and the problem list.
 
