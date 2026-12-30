@@ -11,7 +11,9 @@ An open-world adventure game in the spirit of Zelda: Breath of the Wild, where y
 
 ## Play the prototype
 
-Open `white-room/index.html` in a web browser. No install and no server needed.
+Play online: https://dcminer-80.github.io/breath-of-the-wild/
+
+You can also open `white-room/index.html` in a web browser. No install and no server needed.
 
 | Key | Action |
 |---|---|
