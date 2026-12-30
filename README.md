@@ -68,3 +68,7 @@ Sound starts after you press a key. Press M to turn it on or off.
 Weeks 1 to 4 of the plan are built: walk, jump, climb, stamina, glide, the magnet, and fire. Simple sound is also in.
 Fire spreads on grass and wood. Hot air lifts the glider.
 Week 5 (one enemy and one short trial) is next. Enemies and the trial are not built yet.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
