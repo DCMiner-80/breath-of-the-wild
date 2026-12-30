@@ -2,7 +2,7 @@
 
 An open-world adventure game in the spirit of Zelda: Breath of the Wild, where you can go anywhere and solve problems with the world itself.
 
-**Status:** Phase 0 white-room prototype. One gray room. Walk, climb, glide, and use a magnet.
+**Status:** Phase 0 white-room prototype. One gray room. Walk, climb, glide, use a magnet, and use fire.
 
 ## What is here
 
@@ -20,11 +20,23 @@ Open `white-room/index.html` in a web browser. No install and no server needed.
 | E | Hold near a wall to climb. W / S go up or down. Space jumps off. |
 | Space | Hold in the air to glide |
 | F | Grab or drop the metal box with the magnet |
+| G | Near the brazier: take fire. With a flame: set fire to grass, thorns, or wood in front of you. |
 | R | Reset the room |
 
-Goal: climb the tall wall, glide across the gap, and reach the high ledge.
-Bonus: pull the metal box under the high shelf, stand on it, and jump onto the shelf.
+## Goals
+
+- **High ledge:** climb the tall wall, glide across the gap, and reach the high ledge.
+- **Box shelf (bonus):** pull the metal box under the high shelf, stand on it, and jump onto the shelf.
+- **Fire ledge:** take fire at the brazier, light the grass, wait for the thorns and the wood door to burn away, then light the tall grass under the fire ledge. Jump and hold Space to ride the hot air up.
+
 Climbing and gliding use stamina. The ring above the player shows it.
+A taken flame lasts 25 seconds. The bar above the player shows the time left.
+
+## Fire rules (week 4)
+
+- Fire spreads on grass and wood. A burning patch lights its neighbors after a short time.
+- Grass, thorns, and wood burn out after a few seconds. Burnt thorns and burnt wood can be passed.
+- Burning things make hot air. Hot air lifts the open glider while you are above the fire.
 
 ## Plan at a glance
 
@@ -38,6 +50,6 @@ Climbing and gliding use stamina. The ring above the player shows it.
 
 ## What is in the prototype so far
 
-Week 1 and week 2 of the plan: walk, jump, climb, stamina, and glide.
-The magnet from week 3 is in as a simple version.
-Fire, enemies, and the trial are not built yet.
+Weeks 1 to 4 of the plan: walk, jump, climb, stamina, glide, the magnet, and fire.
+Fire spreads on grass and wood. Hot air lifts the glider.
+Enemies, the trial, and sound are not built yet.

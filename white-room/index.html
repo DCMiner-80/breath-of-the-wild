@@ -60,13 +60,15 @@
       <div><kbd>E</kbd> hold near a wall to climb, <kbd>W</kbd>/<kbd>S</kbd> go up or down, <kbd>Space</kbd> jump off</div>
       <div><kbd>Space</kbd> hold in the air to glide</div>
       <div><kbd>F</kbd> grab or drop the metal box</div>
+      <div><kbd>G</kbd> take fire at the brazier, then set fire in front</div>
       <div><kbd>R</kbd> reset the room</div>
     </div>
   </div>
 
   <div id="goal">
     Goal: reach the <b>high ledge</b>.<br>
-    Bonus: stand on the high shelf with the metal box.
+    Bonus: stand on the high shelf with the metal box.<br>
+    Fire goal: use fire and hot air to reach the <b>fire ledge</b>.
   </div>
 
   <div id="banner" class="hidden"></div>
@@ -96,6 +98,12 @@
   const MAG_RANGE = 340;    // how far the magnet reaches
   const MAG_SPEED = 460;    // how fast the held box moves
   const BOX_HOLD = 84;      // how far in front of the player the box floats
+  const TORCH_TIME = 25;    // seconds a taken flame lasts
+  const SPREAD_GAP = 56;    // fire jumps this far between things that burn
+  const UPDRAFT_H = 520;    // how high hot air lifts
+  const UPDRAFT_PAD = 20;   // extra width on each side of a fire's hot air
+  const LIFT = 300;         // rising speed in hot air
+  const RISE_CAP = 70;      // the top of the world where hot air stops lifting
 
   // ---------- world ----------
   const WORLD_W = 2600, WORLD_H = 760, GROUND_Y = 600;
@@ -106,6 +114,7 @@
     { x: 720,  y: 200,      w: 80,      h: 400, climb: true, name: 'wall' }, // climb wall
     { x: 1060, y: 300,      w: 90,      h: 20,  name: 'rest' },    // rest platform
     { x: 1340, y: 360,      w: 460,     h: 40,  name: 'ledge' },   // goal ledge
+    { x: 2440, y: 200,      w: 160,     h: 30,  name: 'fireLedge' }, // fire goal ledge
   ];
 
   const P = { w: 28, h: 44 };
@@ -117,21 +126,35 @@
     vx: 0, vy: 0,
     onGround: true, climbing: false, gliding: false,
     climbWall: null, climbSide: 1,
-    facing: 1, stamina: 100,
+    facing: 1, stamina: 100, torch: 0,
   };
   const box = { x: BOX_START.x, y: BOX_START.y, w: 60, h: 60, vx: 0, vy: 0, held: false };
 
-  const playerCols = solids.concat(box);  // the player can stand on the box
-  const boxCols = solids;                 // the box only hits the room
+  // things that can burn: grass patches, thorns, a wood door
+  const grassTile = (x) => ({ x, y: 580, w: 26, h: 20, kind: 'grass', solid: false, burnTime: 5 });
+  const fires = [
+    ...[1896, 1928, 1960, 1992, 2024].map(grassTile),                                // grass road
+    { x: 2080, y: 450, w: 50, h: 150, kind: 'thorn', solid: true, burnTime: 3.5 },   // thorns
+    { x: 2180, y: 300, w: 40, h: 300, kind: 'wood', solid: true, burnTime: 4 },      // wood door
+    ...[2340, 2372, 2404, 2436].map(grassTile),                                      // tall grass
+  ];
+  for (const o of fires) { o.state = 'idle'; o.t = 0; }
+
+  const BRAZIER = { x: 1838, y: 566, w: 44, h: 34, cx: 1860, cy: 584 };
 
   const cam = { x: 0, y: WORLD_H - VIEW_H };
-  let goalLedge = false, goalShelf = false;
+  let clock = 0;
+  let goalLedge = false, goalShelf = false, goalFire = false;
+
+  // active colliders, rebuilt each step (a burnt solid can be passed)
+  let colsBase = solids;
+  let playerColsDyn = solids.concat(box);  // the player can stand on the box
 
   // ---------- input ----------
   const keys = new Set();
   const pressed = new Set();
   const HANDLED = new Set([
-    'KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyE', 'KeyF', 'KeyR',
+    'KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyE', 'KeyF', 'KeyG', 'KeyR',
     'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space',
   ]);
 
@@ -190,37 +213,92 @@
     Object.assign(player, {
       x: START.x, y: START.y, vx: 0, vy: 0,
       onGround: true, climbing: false, gliding: false,
-      climbWall: null, climbSide: 1, facing: 1, stamina: 100,
+      climbWall: null, climbSide: 1, facing: 1, stamina: 100, torch: 0,
     });
     Object.assign(box, { x: BOX_START.x, y: BOX_START.y, vx: 0, vy: 0, held: false });
+    for (const o of fires) { o.state = 'idle'; o.t = 0; }
     goalLedge = false;
     goalShelf = false;
+    goalFire = false;
     updateBanner();
   }
 
   function updateBanner() {
-    if (goalLedge) {
-      banner.innerHTML =
-        'You reached the high ledge.' +
-        (goalShelf ? ' Bonus done too.' : '') +
-        '<br><small>Press R to reset the room.</small>';
-      banner.classList.remove('hidden');
-    } else if (goalShelf) {
-      banner.innerHTML =
-        'Bonus done: the box shelf.<br><small>Now reach the high ledge. Press R to reset.</small>';
-      banner.classList.remove('hidden');
-    } else {
+    const done = [];
+    if (goalLedge) done.push('You reached the high ledge.');
+    if (goalShelf) done.push('Bonus done: the box shelf.');
+    if (goalFire) done.push('You reached the fire ledge.');
+    if (!done.length) {
       banner.classList.add('hidden');
+      return;
     }
+    banner.innerHTML = done.join('<br>') + '<br><small>Press R to reset the room.</small>';
+    banner.classList.remove('hidden');
   }
 
   function checkGoals() {
     if (!player.onGround) return;
     const feet = player.y + player.h;
     const cx = player.x + player.w / 2;
-    if (Math.abs(feet - 360) < 3 && cx > 1340 && cx < 1800) goalLedge = true;
-    if (Math.abs(feet - 470) < 3 && cx > 180 && cx < 340) goalShelf = true;
-    if (goalLedge || goalShelf) updateBanner();
+    let changed = false;
+    if (!goalLedge && Math.abs(feet - 360) < 3 && cx > 1340 && cx < 1800) { goalLedge = true; changed = true; }
+    if (!goalShelf && Math.abs(feet - 470) < 3 && cx > 180 && cx < 340) { goalShelf = true; changed = true; }
+    if (!goalFire && Math.abs(feet - 200) < 3 && cx > 2440 && cx < 2600) { goalFire = true; changed = true; }
+    if (changed) updateBanner();
+  }
+
+  // ---------- fire ----------
+  function ignite(o) {
+    if (o.state === 'idle') { o.state = 'burning'; o.t = 0; }
+  }
+
+  function useFlame() {
+    const pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
+    const nearBrazier = Math.hypot(pcx - BRAZIER.cx, pcy - BRAZIER.cy) < 95;
+    if (player.torch <= 0 && nearBrazier) {
+      player.torch = TORCH_TIME;   // take fire at the brazier
+      return;
+    }
+    if (player.torch > 0) {
+      const reach = {
+        x: player.facing > 0 ? player.x + player.w - 8 : player.x - 52,
+        y: player.y - 6,
+        w: 60,
+        h: player.h + 12,
+      };
+      for (const o of fires) {
+        if (o.state === 'idle' && overlaps(reach, o)) { ignite(o); return; }
+      }
+    }
+    if (nearBrazier) player.torch = TORCH_TIME;   // fill the flame again
+  }
+
+  function nearEnough(a, b) {
+    const hgap = Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w));
+    const vgap = Math.max(b.y - (a.y + a.h), a.y - (b.y + b.h));
+    return hgap <= SPREAD_GAP && vgap <= 8;
+  }
+
+  function fireStep(dt) {
+    for (const o of fires) {
+      if (o.state !== 'burning') continue;
+      o.t += dt;
+      if (o.t >= o.burnTime) { o.state = 'burnt'; continue; }
+      if (o.t > 0.4) {
+        for (const n of fires) {
+          if (n.state === 'idle' && nearEnough(o, n)) ignite(n);
+        }
+      }
+    }
+  }
+
+  function inUpdraft(px, py) {
+    for (const o of fires) {
+      if (o.state !== 'burning') continue;
+      if (px >= o.x - UPDRAFT_PAD && px <= o.x + o.w + UPDRAFT_PAD &&
+          py >= o.y - UPDRAFT_H && py <= o.y + o.h) return true;
+    }
+    return false;
   }
 
   // ---------- magnet ----------
@@ -247,9 +325,9 @@
       const ty = player.y + player.h / 2 - 6;
       const vx = clamp((tx - (b.x + b.w / 2)) * 12, -MAG_SPEED, MAG_SPEED);
       const vy = clamp((ty - (b.y + b.h / 2)) * 12, -MAG_SPEED, MAG_SPEED);
-      moveX(b, vx * dt, boxCols);
+      moveX(b, vx * dt, colsBase);
       b.x = clamp(b.x, 0, WORLD_W - b.w);
-      moveY(b, vy * dt, boxCols);
+      moveY(b, vy * dt, colsBase);
       b.vx = vx;
       b.vy = vy;
       const dx = (player.x + player.w / 2) - (b.x + b.w / 2);
@@ -257,8 +335,8 @@
       if (Math.hypot(dx, dy) > MAG_RANGE + 140) b.held = false;
     } else {
       b.vy = Math.min(b.vy + GRAV * dt, 950);
-      if (moveX(b, b.vx * dt, boxCols)) b.vx = 0;
-      const res = moveY(b, b.vy * dt, boxCols);
+      if (moveX(b, b.vx * dt, colsBase)) b.vx = 0;
+      const res = moveY(b, b.vy * dt, colsBase);
       if (res.hit) b.vy = 0;
       if (res.ground) b.vx = approach(b.vx, 0, 2000 * dt);
     }
@@ -319,7 +397,7 @@
     if (dir !== 0) {
       const dy = dir * CLIMB_SPEED * dt;
       const test = { x: player.x, y: player.y + dy, w: player.w, h: player.h };
-      const blocked = solids.some((s) => s !== wall && overlaps(test, s));
+      const blocked = colsBase.some((s) => s !== wall && overlaps(test, s));
       if (!blocked) player.y += dy;
     }
     player.stamina -= CLIMB_DRAIN * dt;
@@ -347,9 +425,10 @@
 
     if (player.onGround) {
       player.vx = approach(player.vx, axis * RUN, 4000 * dt);
+    } else if (axis !== 0) {
+      player.vx = approach(player.vx, axis * AIR, 900 * dt);
     } else {
-      const target = axis !== 0 ? axis * AIR : player.vx; // keep momentum in the air
-      player.vx = approach(player.vx, target, 900 * dt);
+      player.vx = approach(player.vx, 0, 700 * dt);  // let go to slow down in the air
     }
 
     // jump
@@ -358,28 +437,42 @@
       player.onGround = false;
     }
 
-    // glide
+    // glide and hot air
+    const wasGliding = player.gliding;
     player.gliding = false;
-    if (!player.onGround && k.has('Space') && player.vy > -80 && player.stamina > 0) {
+    const pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
+    const updraft = inUpdraft(pcx, pcy);
+    if (!player.onGround && k.has('Space') && (player.vy > -80 || wasGliding || updraft) && player.stamina > 0) {
       player.gliding = true;
       player.stamina -= GLIDE_DRAIN * dt;
     }
 
     player.vy += GRAV * dt;
-    if (player.gliding && player.vy > GLIDE_FALL) player.vy = GLIDE_FALL;
+    if (player.gliding && updraft) {
+      player.vy = player.y > RISE_CAP ? -LIFT : 0;   // hot air lifts the open glider
+    } else if (player.gliding && player.vy > GLIDE_FALL) {
+      player.vy = GLIDE_FALL;
+    }
     player.vy = Math.min(player.vy, 950);
 
-    if (moveX(player, player.vx * dt, playerCols)) player.vx = 0;
+    if (moveX(player, player.vx * dt, playerColsDyn)) player.vx = 0;
     player.x = clamp(player.x, 0, WORLD_W - player.w); // room walls
-    const res = moveY(player, player.vy * dt, playerCols);
+    const res = moveY(player, player.vy * dt, playerColsDyn);
     player.onGround = res.ground;
     if (res.hit) player.vy = 0;
   }
 
   // ---------- main step ----------
   function step(dt) {
+    clock += dt;
+
+    // active colliders: burnt solids can be passed
+    colsBase = solids.concat(fires.filter((o) => o.solid && o.state !== 'burnt'));
+    playerColsDyn = colsBase.concat(box);
+
     if (pressed.has('KeyR')) resetRoom();
     if (pressed.has('KeyF')) toggleMagnet();
+    if (pressed.has('KeyG')) useFlame();
 
     if (!player.climbing && keys.has('KeyE') && player.stamina > 5) tryGrabWall();
 
@@ -387,6 +480,8 @@
     else stepMove(dt);
 
     stepBox(dt);
+    fireStep(dt);
+    if (player.torch > 0) player.torch = Math.max(0, player.torch - dt);
 
     if (player.onGround && !player.climbing) {
       player.stamina = Math.min(100, player.stamina + REGEN * dt);
@@ -447,6 +542,15 @@
     ctx.fillStyle = '#242a32';
     ctx.fillRect(3, -13, 6, 7);
     ctx.restore();
+
+    // carried flame and its timer
+    if (player.torch > 0) {
+      drawFlame(cx, player.y + 2, 18, 28, 1.3);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+      ctx.fillRect(cx - 17, player.y - 44, 34, 5);
+      ctx.fillStyle = '#ff8a3d';
+      ctx.fillRect(cx - 16, player.y - 43, 32 * clamp(player.torch / TORCH_TIME, 0, 1), 3);
+    }
 
     // stamina ring
     if (player.stamina < 99.5 || player.climbing || player.gliding) {
@@ -513,6 +617,150 @@
     }
   }
 
+  function drawFlame(cx, baseY, w, h, seed) {
+    const t = clock * 8 + seed;
+    const sway = Math.sin(t) * w * 0.12;
+    const tipH = h * (0.9 + 0.1 * Math.sin(t * 1.7));
+    ctx.fillStyle = '#ff7a2f';
+    ctx.beginPath();
+    ctx.moveTo(cx - w / 2, baseY);
+    ctx.quadraticCurveTo(cx - w * 0.55, baseY - tipH * 0.55, cx + sway, baseY - tipH);
+    ctx.quadraticCurveTo(cx + w * 0.55, baseY - tipH * 0.55, cx + w / 2, baseY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.26, baseY);
+    ctx.quadraticCurveTo(cx - w * 0.3, baseY - tipH * 0.3, cx + sway * 0.5, baseY - tipH * 0.6);
+    ctx.quadraticCurveTo(cx + w * 0.3, baseY - tipH * 0.3, cx + w * 0.26, baseY);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawUpdraft(o) {
+    const x = o.x - UPDRAFT_PAD, w = o.w + UPDRAFT_PAD * 2;
+    const top = Math.max(o.y - UPDRAFT_H, -30);
+    const g = ctx.createLinearGradient(0, o.y, 0, top);
+    g.addColorStop(0, 'rgba(255, 150, 70, 0.18)');
+    g.addColorStop(1, 'rgba(255, 150, 70, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, top, w, o.y - top);
+    ctx.strokeStyle = 'rgba(255, 196, 130, 0.4)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      const ph = (clock * 0.5 + i / 3) % 1;
+      const yy = o.y - 24 - ph * (o.y - top - 40);
+      const xx = x + w * (0.25 + 0.25 * i);
+      ctx.beginPath();
+      ctx.moveTo(xx, yy);
+      ctx.lineTo(xx, yy - 14);
+      ctx.stroke();
+    }
+  }
+
+  function drawBrazier() {
+    const b = BRAZIER;
+    ctx.fillStyle = '#3b4047';
+    ctx.fillRect(b.x + 8, b.y + 24, 6, 10);
+    ctx.fillRect(b.x + b.w - 14, b.y + 24, 6, 10);
+    ctx.fillStyle = '#565d67';
+    ctx.beginPath();
+    ctx.moveTo(b.x - 2, b.y);
+    ctx.lineTo(b.x + b.w + 2, b.y);
+    ctx.lineTo(b.x + b.w - 8, b.y + 26);
+    ctx.lineTo(b.x + 8, b.y + 26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#6c7480';
+    ctx.fillRect(b.x - 4, b.y - 5, b.w + 8, 7);
+    drawFlame(b.cx, b.y - 2, 26, 34, 0);
+    drawFlame(b.cx - 8, b.y - 2, 18, 24, 2);
+    drawFlame(b.cx + 9, b.y - 2, 18, 22, 4);
+  }
+
+  function drawFires() {
+    for (const o of fires) {
+      const cx = o.x + o.w / 2;
+      if (o.kind === 'grass') {
+        if (o.state === 'burnt') {
+          ctx.fillStyle = '#2b2f35';
+          ctx.fillRect(o.x + 3, o.y + o.h - 6, o.w - 6, 6);
+          continue;
+        }
+        ctx.fillStyle = o.state === 'burning' ? '#4a4036' : '#69765a';
+        for (let i = 0; i < 3; i++) {
+          const bx = o.x + 5 + i * (o.w - 10) / 2;
+          ctx.beginPath();
+          ctx.moveTo(bx - 4, o.y + o.h);
+          ctx.lineTo(bx + (i - 1) * 2, o.y - 8);
+          ctx.lineTo(bx + 4, o.y + o.h);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (o.state === 'burning') drawFlame(cx, o.y + o.h, o.w, 36, o.x);
+      } else if (o.kind === 'thorn') {
+        if (o.state === 'burnt') {
+          ctx.fillStyle = '#2b2f35';
+          ctx.fillRect(o.x - 4, o.y + o.h - 8, o.w + 8, 8);
+          continue;
+        }
+        ctx.strokeStyle = o.state === 'burning' ? '#3b332c' : '#4f4b43';
+        ctx.lineWidth = 5;
+        ctx.lineJoin = 'round';
+        for (let i = 0; i < 5; i++) {
+          const bx = o.x + 7 + i * (o.w - 14) / 4;
+          const sway = (i % 2 ? 1 : -1) * 6;
+          ctx.beginPath();
+          ctx.moveTo(bx, o.y + o.h);
+          ctx.lineTo(bx + sway, o.y + o.h * 0.62);
+          ctx.lineTo(bx - sway, o.y + o.h * 0.34);
+          ctx.lineTo(bx + sway * 0.6, o.y + 6 + (i % 3) * 6);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#7d7a70';
+        for (let i = 0; i < 6; i++) {
+          const sx = o.x + 8 + i * (o.w - 16) / 5;
+          const sy = o.y + 34 + ((i * 37) % 70);
+          ctx.beginPath();
+          ctx.moveTo(sx - 4, sy);
+          ctx.lineTo(sx, sy - 9);
+          ctx.lineTo(sx + 4, sy);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (o.state === 'burning') {
+          drawFlame(cx - 10, o.y + o.h, 34, 70, o.x);
+          drawFlame(cx + 10, o.y + o.h, 34, 96, o.x + 17);
+          drawFlame(cx, o.y + o.h, 30, 54, o.x + 5);
+        }
+      } else if (o.kind === 'wood') {
+        if (o.state === 'burnt') {
+          ctx.fillStyle = '#2b2f35';
+          ctx.fillRect(o.x - 2, o.y + o.h - 10, o.w + 4, 10);
+          continue;
+        }
+        ctx.fillStyle = o.state === 'burning' ? '#4b3b2b' : '#7a6a55';
+        ctx.fillRect(o.x, o.y, o.w, o.h);
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.lineWidth = 2;
+        for (let y = o.y + 24; y < o.y + o.h - 6; y += 26) {
+          ctx.beginPath();
+          ctx.moveTo(o.x + 2, y);
+          ctx.lineTo(o.x + o.w - 2, y);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#584a3a';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(o.x + 2, o.y + 2, o.w - 4, o.h - 4);
+        if (o.state === 'burning') {
+          for (let y = o.y + o.h; y > o.y + 20; y -= 64) {
+            drawFlame(cx + Math.sin(y * 0.07) * 6, y, o.w + 8, 46, o.x + y);
+          }
+        }
+      }
+    }
+  }
+
   function render() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -547,6 +795,13 @@
     sign('Hold E  climb', 760, 180, '#a4adba');
     sign('Hold Space in air  glide', 1000, 250, '#a4adba');
     sign('HIGH LEDGE', 1530, 282, '#c9a35a');
+    sign('G  take fire at the brazier', 1870, 540, '#a4adba');
+    sign('Fire spreads on grass and wood', 2030, 426, '#a4adba');
+    sign('Hot air lifts the glider', 2400, 540, '#a4adba');
+    sign('FIRE LEDGE', 2530, 122, '#e08a55');
+
+    // hot air columns rise behind the room
+    for (const o of fires) if (o.state === 'burning') drawUpdraft(o);
 
     // solids
     for (const s of solids) {
@@ -595,6 +850,19 @@
     ctx.closePath();
     ctx.fill();
 
+    // fire goal flag on the fire ledge
+    ctx.fillStyle = '#8e96a3';
+    ctx.fillRect(2528, 132, 4, 68);
+    ctx.fillStyle = '#ff7a2f';
+    ctx.beginPath();
+    ctx.moveTo(2532, 134);
+    ctx.lineTo(2570, 146);
+    ctx.lineTo(2532, 158);
+    ctx.closePath();
+    ctx.fill();
+
+    drawBrazier();
+    drawFires();
     drawBox();
     drawPlayer();
 
@@ -620,9 +888,10 @@
     state: () => ({
       x: player.x, y: player.y, vx: player.vx, vy: player.vy,
       onGround: player.onGround, climbing: player.climbing, gliding: player.gliding,
-      stamina: Math.round(player.stamina), facing: player.facing,
+      stamina: Math.round(player.stamina), facing: player.facing, torch: Math.round(player.torch),
       box: { x: box.x, y: box.y, held: box.held },
-      goalLedge, goalShelf,
+      fires: fires.map((o) => o.kind + ':' + o.state),
+      goalLedge, goalShelf, goalFire,
     }),
   };
 
