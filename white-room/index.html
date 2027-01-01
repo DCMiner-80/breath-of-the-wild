@@ -91,7 +91,6 @@
 </div>
 
 <script>
-
 (() => {
   'use strict';
 
@@ -140,13 +139,13 @@
 
   const solids = [
     { x: 0,    y: GROUND_Y, w: WORLD_W, h: WORLD_H - GROUND_Y },   // floor
-    { x: 180,  y: 470,     w: 160,     h: 20,  name: 'shelf' },   // bonus shelf
-    { x: 720,  y: 200,     w: 80,      h: 400, climb: true, name: 'wall' }, // climb wall
-    { x: 1060, y: 300,     w: 90,      h: 20,  name: 'rest' },    // rest platform
-    { x: 1340, y: 360,     w: 460,     h: 40,  name: 'ledge' },   // goal ledge
-    { x: 2440, y: 200,     w: 160,     h: 30,  name: 'fireLedge' }, // fire goal ledge
-    { x: 2740, y: 420,     w: 80,      h: 180, climb: true, name: 'trialWall' }, // trial climb
-    { x: 2820, y: 420,     w: 200,     h: 180, name: 'trialBlock' },             // trial block
+    { x: 180,  y: 470,      w: 160,     h: 20,  name: 'shelf' },   // bonus shelf
+    { x: 720,  y: 200,      w: 80,      h: 400, climb: true, name: 'wall' }, // climb wall
+    { x: 1060, y: 300,      w: 90,      h: 20,  name: 'rest' },    // rest platform
+    { x: 1340, y: 360,      w: 460,     h: 40,  name: 'ledge' },   // goal ledge
+    { x: 2440, y: 200,      w: 160,     h: 30,  name: 'fireLedge' }, // fire goal ledge
+    { x: 2740, y: 420,      w: 80,      h: 180, climb: true, name: 'trialWall' }, // trial climb
+    { x: 2820, y: 420,      w: 200,     h: 180, name: 'trialBlock' },             // trial block
   ];
 
   const P = { w: 28, h: 44 };
@@ -171,10 +170,10 @@
   // things that can burn: grass patches, thorns, a wood door
   const grassTile = (x) => ({ x, y: 580, w: 26, h: 20, kind: 'grass', solid: false, burnTime: 5 });
   const fires = [
-    ...[1896, 1928, 1960, 1992, 2024].map(grassTile),                    // grass road
+    ...[1896, 1928, 1960, 1992, 2024].map(grassTile),                                // grass road
     { x: 2080, y: 450, w: 50, h: 150, kind: 'thorn', solid: true, burnTime: 3.5 },   // thorns
     { x: 2180, y: 300, w: 40, h: 300, kind: 'wood', solid: true, burnTime: 4 },      // wood door
-    ...[2340, 2372, 2404, 2436].map(grassTile),                              // tall grass
+    ...[2340, 2372, 2404, 2436].map(grassTile),                                      // tall grass
   ];
   for (const o of fires) { o.state = 'idle'; o.t = 0; }
 
@@ -445,339 +444,1024 @@
   // ---------- room state ----------
   function resetRoom() {
     Object.assign(player, {
-      x: START.x, y: START.y,
-      vx: 0, vy: 0,
-      onGround: true, climbing: false, gliding: false, climbWall: null,
-      facing: 1, stamina: 100, torch: 0,
+      x: START.x, y: START.y, vx: 0, vy: 0,
+      onGround: true, climbing: false, gliding: false,
+      climbWall: null, climbSide: 1, facing: 1, stamina: 100, torch: 0,
       hearts: 3, invulnT: 0, attackT: 0, attackGap: 0,
     });
-    for (const b of boxes) {
-      b.held = false; b.vx = 0; b.vy = 0;
-    }
-    Object.assign(mainBox, BOX_START, { vx: 0, vy: 0 });
-    Object.assign(trialBox, TRIAL_BOX_START, { vx: 0, vy: 0 });
-    for (const o of fires) {
-      o.state = 'idle'; o.t = 0; o.passable = false;
-    }
+    Object.assign(mainBox, { x: BOX_START.x, y: BOX_START.y, vx: 0, vy: 0, held: false });
+    Object.assign(trialBox, { x: TRIAL_BOX_START.x, y: TRIAL_BOX_START.y, vx: 0, vy: 0, held: false });
+    for (const o of fires) { o.state = 'idle'; o.t = 0; }
     Object.assign(enemy, {
       x: ENEMY_START_X, y: GROUND_Y - enemy.h, dir: -1, state: 'calm', hp: ENEMY_HP,
       alertT: 0, attackT: 0, hitFlash: 0, burnT: 0,
     });
     gate.open = false;
-    trial.started = false; trial.time = 0; trial.done = false;
-    goalLedge = goalShelf = goalFire = goalTrial = false;
+    trial.started = false;
+    trial.time = 0;
+    trial.done = false;
     wasWet = false;
-    cam.x = 0; cam.y = WORLD_H - VIEW_H;
+    goalLedge = false;
+    goalShelf = false;
+    goalFire = false;
+    goalTrial = false;
+    sound.stepTimer = 0;
+    sound.windLevel = 0;
+    sound.fireLevel = 0;
+    if (sound.windGain) sound.windGain.gain.value = 0;
+    if (sound.fireGain) sound.fireGain.gain.value = 0;
+    updateBanner();
+    updateHearts();
+    updateTimer();
+  }
+
+  function updateHearts() {
+    heartsEl.innerHTML = [0, 1, 2]
+      .map((i) => (i < player.hearts ? '♥' : '<span class="lost">♥</span>'))
+      .join('');
+  }
+
+  function updateTimer() {
+    timerEl.textContent = trial.started && !trial.done ? 'Trial ' + trial.time.toFixed(1) + ' s' : '';
+  }
+
+  function updateBanner() {
+    const done = [];
+    if (goalLedge) done.push('You reached the high ledge.');
+    if (goalShelf) done.push('Bonus done: the box shelf.');
+    if (goalFire) done.push('You reached the fire ledge.');
+    if (goalTrial) done.push('Trial complete in ' + trial.time.toFixed(1) + ' s.');
+    if (!done.length) {
+      banner.classList.add('hidden');
+      return;
+    }
+    banner.innerHTML = done.join('<br>') + '<br><small>Press R to reset the room.</small>';
+    banner.classList.remove('hidden');
+  }
+
+  function checkGoals() {
+    if (!player.onGround) return;
+    const feet = player.y + player.h;
+    const cx = player.x + player.w / 2;
+    let changed = false;
+    if (!goalLedge && Math.abs(feet - 360) < 3 && cx > 1340 && cx < 1800) { goalLedge = true; changed = true; }
+    if (!goalShelf && Math.abs(feet - 470) < 3 && cx > 180 && cx < 340) { goalShelf = true; changed = true; }
+    if (!goalFire && Math.abs(feet - 200) < 3 && cx > 2440 && cx < 2600) { goalFire = true; changed = true; }
+    if (!goalTrial && trial.started && Math.abs(feet - GROUND_Y) < 3 && cx >= EXIT_X) {
+      goalTrial = true;
+      trial.done = true;
+      changed = true;
+    }
+    if (changed) { updateBanner(); playGoal(); }
   }
 
   // ---------- fire ----------
-  const fireRect = (o) => ({ x: o.x, y: WORLD_H - o.t, w: o.w, h: o.t });
-  const isWet = (x) => x + 14 > WATER.x && x - 14 < WATER.x + WATER.w;
-
-  // an unburnt solid that burns: thorns and the wood door
-  const unburntSolid = (o) => o.kind !== 'grass' && o.state === 'idle';
-  const overlapArea = (a, b) =>
-    Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
-    Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
-
-  function fireCanReach(from, to) {
-    const a = fireRect(from), b = fireRect(to);
-    const gap = Math.max(
-      Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w)),
-      Math.max(b.y - (a.y + a.h), a.y - (b.y + b.h)), 0);
-    return gap <= SPREAD_GAP;
+  function ignite(o) {
+    if (o.state === 'idle') { o.state = 'burning'; o.t = 0; }
   }
 
-  // catch fire from a brazier, a burning thing, or the player's torch
-  function tryIgnite(o) {
-    if (o.state !== 'idle' || isWet(o.x + o.w / 2)) return false;
-    let lit = false;
-    for (const b of BRAZIERS) if (fireCanReach(b, o)) lit = true;
-    for (const q of fires) if (q.state === 'burning' && fireCanReach(q, o)) lit = true;
+  function useFlame() {
+    const pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
+    const nearBrazier = BRAZIERS.some((b) => Math.hypot(pcx - b.cx, pcy - b.cy) < 95);
+    if (player.torch <= 0 && nearBrazier) {
+      player.torch = TORCH_TIME;   // take fire at a brazier
+      return;
+    }
     if (player.torch > 0) {
-      const p = fireRect({ x: player.x, y: player.y + player.h, w: player.w, t: 30 });
-      if (fireCanReach(p, o)) lit = true;
-    }
-    if (lit) { o.state = 'burning'; o.t = 0; playCrackle(); }
-    return lit;
-  }
-
-  function updateFires(dt) {
-    for (const o of fires) {
-      if (o.state === 'burning') {
-        o.t = Math.min(o.h, o.t + 160 * dt);
-        if (!o.solid) o.t = o.h;
-        if (o.t >= o.h) {
-          o.state = 'burnt'; o.t = 0; o.passable = true;
-        }
+      const reach = {
+        x: player.facing > 0 ? player.x + player.w - 8 : player.x - 52,
+        y: player.y - 6,
+        w: 60,
+        h: player.h + 12,
+      };
+      if (enemy.state !== 'down' && overlaps(reach, enemy)) {
+        // the guard catches fire
+        enemy.hp = 0;
+        enemy.state = 'down';
+        enemy.burnT = 1.2;
+        enemy.alertT = 0;
+        playBurnout();
+        return;
       }
-      if ((o.state === 'idle' || o.state === 'burning') && !isWet(o.x + o.w / 2)) tryIgnite(o);
-      // rain from the water: a burning thing goes out in the water
-      if (o.state === 'burning' && isWet(o.x + o.w / 2)) {
-        o.state = 'idle'; o.t = 0;
+      for (const o of fires) {
+        if (o.state === 'idle' && overlaps(reach, o)) { ignite(o); return; }
       }
     }
-    // the torch also burns out in water
-    if (player.torch > 0 && isWet(player.x + player.w / 2)) {
-      player.torch = 0; playBurnout();
-    }
+    if (nearBrazier) player.torch = TORCH_TIME;   // fill the flame again
   }
 
-  // the box pushes the thorns and the door away while it is moved into them
-  function burnOverlap(b) {
-    if (b.held) return;
-    for (const o of fires) {
-      if (!unburntSolid(o) || !overlaps(b, o)) continue;
-      const gap = Math.max(o.x - (b.x + b.w), b.x - (o.x + o.w));
-      if (gap > -16) {
-        b.x = o.x > b.x ? o.x - b.w : o.x + o.w;
-      }
-    }
+  function nearEnough(a, b) {
+    const hgap = Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w));
+    const vgap = Math.max(b.y - (a.y + a.h), a.y - (b.y + b.h));
+    return hgap <= SPREAD_GAP && vgap <= 8;
   }
 
-  // hot air above a burning thing
-  function inUpdraft(x, y) {
-    if (y < RISE_CAP) return false;
+  function fireStep(dt) {
     for (const o of fires) {
       if (o.state !== 'burning') continue;
-      if (x > o.x - UPDRAFT_PAD && x < o.x + o.w + UPDRAFT_PAD &&
-          y > o.y - UPDRAFT_H && y < o.y + o.h) return o;
+      o.t += dt;
+      if (o.t >= o.burnTime) { o.state = 'burnt'; playBurnout(); continue; }
+      if (o.t > 0.4) {
+        for (const n of fires) {
+          if (n.state === 'idle' && nearEnough(o, n)) ignite(n);
+        }
+      }
     }
-    if (player.torch > 0) {
-      const px = player.x + player.w / 2;
-      if (x > px - 30 && x < px + 30 && y > player.y + player.h - UPDRAFT_H && y < player.y + player.h) return true;
+  }
+
+  function inUpdraft(px, py) {
+    for (const o of fires) {
+      if (o.state !== 'burning') continue;
+      if (px >= o.x - UPDRAFT_PAD && px <= o.x + o.w + UPDRAFT_PAD &&
+          py >= o.y - UPDRAFT_H && py <= o.y + o.h) return true;
     }
     return false;
   }
 
-  // ---------- player ----------
-  function updatePlayer(dt, cols) {
-    if (player.invulnT > 0) player.invulnT -= dt;
-    if (player.attackGap > 0) player.attackGap -= dt;
-    if (player.attackT > 0) player.attackT -= dt;
-    if (player.torch > 0) player.torch = Math.max(0, player.torch - dt);
+  // ---------- magnet ----------
+  function toggleMagnet() {
+    const held = boxes.find((b) => b.held);
+    if (held) {
+      held.held = false;
+      held.vx *= 0.25;
+      held.vy *= 0.25;
+      return;
+    }
+    const pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
+    let best = null, bestD = MAG_RANGE;
+    for (const b of boxes) {
+      const d = Math.hypot(pcx - (b.x + b.w / 2), pcy - (b.y + b.h / 2));
+      if (d <= bestD) { bestD = d; best = b; }
+    }
+    if (best) {
+      best.held = true;
+      best.vx = 0;
+      best.vy = 0;
+    }
+  }
 
-    const left = keys.has('KeyA') || keys.has('ArrowLeft');
-    const right = keys.has('KeyD') || keys.has('ArrowRight');
-    const up = keys.has('KeyW') || keys.has('ArrowUp');
-    const down = keys.has('KeyS') || keys.has('ArrowDown');
-    const dir = (right ? 1 : 0) - (left ? 1 : 0);
-    const jumpPressed = pressed.has('KeyW') || pressed.has('ArrowUp') || pressed.has('Space');
-
-    if (dir !== 0) player.facing = dir;
-
-    // dry after a moment out of the water
-    const wetNow = isWet(player.x + player.w / 2);
-    if (wasWet && !wetNow) wasWet = false;
-
-    // grab or drop the nearest box (F)
-    if (pressed.has('KeyF')) {
-      const held = boxes.find((b) => b.held);
-      if (held) { held.held = false; held.vx = 0; held.vy = 0; }
-      else {
-        let best = null, bestD = MAG_RANGE;
-        for (const b of boxes) {
-          const d = Math.hypot((b.x + b.w / 2) - (player.x + player.w / 2),
-                               (b.y + b.h / 2) - (player.y + player.h / 2));
-          if (d < bestD) { bestD = d; best = b; }
-        }
-        if (best) { best.held = true; best.vx = 0; best.vy = 0; }
+  function stepBoxes(dt) {
+    for (const b of boxes) {
+      if (b.held) {
+        const tx = player.x + player.w / 2 + player.facing * BOX_HOLD;
+        const ty = player.y + player.h / 2 - 6;
+        const vx = clamp((tx - (b.x + b.w / 2)) * 12, -MAG_SPEED, MAG_SPEED);
+        const vy = clamp((ty - (b.y + b.h / 2)) * 12, -MAG_SPEED, MAG_SPEED);
+        moveX(b, vx * dt, colsBase);
+        b.x = clamp(b.x, 0, WORLD_W - b.w);
+        moveY(b, vy * dt, colsBase);
+        b.vx = vx;
+        b.vy = vy;
+        const dx = (player.x + player.w / 2) - (b.x + b.w / 2);
+        const dy = (player.y + player.h / 2) - (b.y + b.h / 2);
+        if (Math.hypot(dx, dy) > MAG_RANGE + 140) b.held = false;
+      } else {
+        b.vy = Math.min(b.vy + GRAV * dt, 950);
+        if (moveX(b, b.vx * dt, colsBase)) b.vx = 0;
+        const res = moveY(b, b.vy * dt, colsBase);
+        if (res.hit) b.vy = 0;
+        if (res.ground) b.vx = approach(b.vx, 0, 2000 * dt);
       }
     }
+  }
 
-    // --- climbing ---
-    if (player.climbing) {
-      const w = player.climbWall;
-      player.stamina -= CLIMB_DRAIN * dt;
-      const vy = (down ? 1 : 0) - (up ? 1 : 0);
-      player.x = player.climbSide > 0 ? w.x + w.w : w.x - player.w;
-      player.y += vy * CLIMB_SPEED * dt;
-      player.vx = 0; player.vy = 0;
-      if (player.y + player.h < 0) player.y = -player.h;
-      if (player.y + player.h > GROUND_Y && player.climbSide < 0 && vy > 0) player.y = GROUND_Y - player.h;
-      player.onGround = false;
-      if (jumpPressed) {
-        player.climbing = false; player.climbWall = null;
-        player.vx = -player.climbSide * JUMP * 0.6; player.vy = -JUMP * 0.85;
-        player.onGround = false;
-      } else if (player.stamina <= 0 || (!up && !down && !keys.has('KeyE'))) {
-        player.climbing = false; player.climbWall = null;
-        player.vy = 0; player.onGround = false;
-      } else if (vy < 0 && player.onGround) {
-        player.climbing = false; player.climbWall = null;
-      }
+  // ---------- climb ----------
+  function tryGrabWall() {
+    const probe = { x: player.x - 6, y: player.y - 2, w: player.w + 12, h: player.h + 4 };
+    let best = null, bestD = Infinity;
+    for (const s of solids) {
+      if (!s.climb || !overlaps(probe, s)) continue;
+      if (player.onGround && player.y + player.h <= s.y + 2) continue; // standing on top
+      const d = Math.abs((player.x + player.w / 2) - (s.x + s.w / 2));
+      if (d < bestD) { bestD = d; best = s; }
+    }
+    if (!best) return;
+    player.climbing = true;
+    player.climbWall = best;
+    player.vy = 0;
+    player.vx = 0;
+    player.gliding = false;
+    player.onGround = false;
+    if (player.x + player.w / 2 < best.x + best.w / 2) {
+      player.x = best.x - player.w;
+      player.climbSide = 1;   // wall is on the right
+    } else {
+      player.x = best.x + best.w;
+      player.climbSide = -1;  // wall is on the left
+    }
+    player.facing = player.climbSide;
+  }
+
+  function stepClimb(dt) {
+    const k = keys;
+    const wall = player.climbWall;
+
+    // jump off the wall
+    if (pressed.has('Space')) {
+      player.climbing = false;
+      player.climbWall = null;
+      player.vy = -540;
+      player.vx = -player.climbSide * 220;
       return;
     }
 
-    // grabbing a wall (E)
-    if (keys.has('KeyE') && player.onGround && player.stamina > 0 && dir !== 0) {
-      for (const s of cols) {
-        if (!s.climb) continue;
-        const nearX = dir > 0
-          ? Math.abs(player.x - (s.x - player.w)) < 8
-          : Math.abs(player.x - (s.x + s.w)) < 8;
-        if (nearX && player.y + player.h > s.y && player.y < s.y + s.h) {
-          player.climbing = true; player.climbWall = s;
-          player.climbSide = dir > 0 ? 1 : -1;
-          player.onGround = false; player.vx = 0; player.vy = 0;
-          return;
-        }
-      }
+    const probe = { x: player.x - 8, y: player.y - 2, w: player.w + 16, h: player.h + 4 };
+    const stillOn = k.has('KeyE') && player.stamina > 0 && overlaps(probe, wall);
+    if (!stillOn) {
+      player.climbing = false;
+      player.climbWall = null;
+      return;
     }
 
-    // horizontal move
-    const speed = player.onGround ? RUN : AIR;
-    player.vx = approach(player.vx, dir * speed, (player.onGround ? 2600 : 1800) * dt);
-    moveX(player, player.vx * dt, cols);
+    const up = k.has('KeyW') || k.has('ArrowUp');
+    const down = k.has('KeyS') || k.has('ArrowDown');
+    const dir = (down ? 1 : 0) - (up ? 1 : 0);
+
+    if (dir !== 0) {
+      const dy = dir * CLIMB_SPEED * dt;
+      const test = { x: player.x, y: player.y + dy, w: player.w, h: player.h };
+      const blocked = colsBase.some((s) => s !== wall && overlaps(test, s));
+      if (!blocked) player.y += dy;
+    }
+    player.stamina -= CLIMB_DRAIN * dt;
+
+    // climb over the top and stand on it
+    if (dir < 0 && player.y + player.h <= wall.y + 2) {
+      if (player.climbSide === 1) player.x = wall.x + 6;
+      else player.x = wall.x + wall.w - player.w - 6;
+      player.y = wall.y - player.h;
+      player.climbing = false;
+      player.climbWall = null;
+      player.onGround = true;
+      player.vy = 0;
+      player.vx = 0;
+    }
+  }
+
+  // ---------- move ----------
+  function stepMove(dt) {
+    const k = keys;
+    const axis =
+      (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) -
+      (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    if (axis !== 0) player.facing = axis;
+
+    const slow = inWater() ? 0.55 : 1;   // wading in water is slow
+    if (player.onGround) {
+      player.vx = approach(player.vx, axis * RUN * slow, 4000 * dt);
+    } else if (axis !== 0) {
+      player.vx = approach(player.vx, axis * AIR * slow, 900 * dt);
+    } else {
+      player.vx = approach(player.vx, 0, 700 * dt);  // let go to slow down in the air
+    }
 
     // jump
-    if (jumpPressed && player.onGround) {
-      player.vy = -JUMP; player.onGround = false;
+    if (player.onGround && (pressed.has('KeyW') || pressed.has('ArrowUp') || pressed.has('Space'))) {
+      player.vy = -JUMP;
+      player.onGround = false;
     }
 
-    // held box floats in front (or above) and lifts the player in hot air
-    const held = boxes.find((b) => b.held);
-    const lift = player.gliding && inUpdraft(player.x + player.w / 2, player.y + player.h / 2);
-    if (held) {
-      const tx = player.x + player.w / 2 + player.facing * BOX_HOLD - held.w / 2;
-      const ty = player.y - held.h - 4;
-      held.x = approach(held.x, tx, MAG_SPEED * dt);
-      held.y = approach(held.y, ty, MAG_SPEED * dt);
-      const wantGlide = !player.onGround && keys.has('Space') && player.stamina > 0 && !lift;
-      if (wantGlide) {
-        player.gliding = true;
-        player.stamina -= GLIDE_DRAIN * dt;
-        player.vy = approach(player.vy, GLIDE_FALL, 1400 * dt);
-      } else {
-        player.gliding = false;
-      }
-      if (lift) {
-        player.stamina -= GLIDE_DRAIN * dt;
-        player.vy = approach(player.vy, -LIFT, 2400 * dt);
-        player.gliding = true;
-      }
-    } else {
-      const wantGlide = !player.onGround && keys.has('Space') && player.stamina > 0 && !lift;
-      if (wantGlide) {
-        player.gliding = true;
-        player.stamina -= GLIDE_DRAIN * dt;
-        player.vy = approach(player.vy, GLIDE_FALL, 1400 * dt);
-      } else {
-        player.gliding = false;
-      }
-      if (lift) {
-        player.stamina -= GLIDE_DRAIN * dt;
-        player.vy = approach(player.vy, -LIFT, 2400 * dt);
-        player.gliding = true;
-      }
+    // glide and hot air
+    const wasGliding = player.gliding;
+    player.gliding = false;
+    const pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
+    const updraft = inUpdraft(pcx, pcy);
+    if (!player.onGround && k.has('Space') && (player.vy > -80 || wasGliding || updraft) && player.stamina > 0) {
+      player.gliding = true;
+      player.stamina -= GLIDE_DRAIN * dt;
     }
 
-    if (!player.gliding && !lift) player.vy = Math.min(player.vy + GRAV * dt, 900);
-
-    // vertical move
-    const r = moveY(player, player.vy * dt, cols);
-    if (r.hit) player.vy = 0;
-    player.onGround = r.ground;
-
-    // stamina
-    if (player.onGround && !player.climbing) player.stamina = Math.min(100, player.stamina + REGEN * dt);
-    if (player.stamina <= 0 && !player.onGround) player.gliding = false;
-
-    // attack (J)
-    if (pressed.has('KeyJ') && player.attackGap <= 0) {
-      player.attackT = ATTACK_TIME;
-      player.attackGap = ATTACK_GAP;
-      hitEnemy();
+    player.vy += GRAV * dt;
+    if (player.gliding && updraft) {
+      player.vy = player.y > RISE_CAP ? -LIFT : 0;   // hot air lifts the open glider
+    } else if (player.gliding && player.vy > GLIDE_FALL) {
+      player.vy = GLIDE_FALL;
     }
+    player.vy = Math.min(player.vy, 950);
 
-    // trial start
-    if (!trial.started && player.x >= TRIAL_START_X && !trial.done) trial.started = true;
+    if (moveX(player, player.vx * dt, playerColsDyn)) player.vx = 0;
+    player.x = clamp(player.x, 0, WORLD_W - player.w); // room walls
+    const res = moveY(player, player.vy * dt, playerColsDyn);
+    player.onGround = res.ground;
+    if (res.hit) player.vy = 0;
   }
 
-  // ---------- boxes ----------
-  function updateBoxes(dt, cols) {
-    for (const b of boxes) {
-      if (b.held) continue;
-      b.vy = Math.min(b.vy + GRAV * dt, 900);
-      moveY(b, b.vy * dt, cols);
-      if (b.vy > 0) b.vy = 0;
-      burnOverlap(b);
-    }
+  // ---------- trial: water, guard, combat ----------
+  function inWater() {
+    const cx = player.x + player.w / 2;
+    return cx > WATER.x + 6 && cx < WATER.x + WATER.w - 6 &&
+           player.y + player.h >= WATER.y + 6 && player.y + player.h <= GROUND_Y + 2;
   }
 
-  // ---------- enemy ----------
-  const enemyRect = () => ({ x: enemy.x, y: enemy.y, w: enemy.w, h: enemy.h });
-
-  // a closed gate blocks the view
-  function gateBlocks(ax, bx) {
-    if (gate.open) return false;
-    const lo = Math.min(ax, bx) - 1, hi = Math.max(ax, bx) + 1;
-    return lo < gate.x + gate.w && hi > gate.x;
+  function notice() {
+    if (enemy.state === 'down' || enemy.state === 'alert') return;
+    enemy.state = 'alert';
+    enemy.alertT = 3;
+    enemy.dir = (player.x + player.w / 2) < (enemy.x + enemy.w / 2) ? -1 : 1;
+    playAlert();
   }
 
-  function enemyStep(dt) {
-    const p = player;
-    const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2;
-    const ecx = enemy.x + enemy.w / 2, ecy = enemy.y + enemy.h / 2;
-    const dx = pcx - ecx;
-    const inFront = dx * enemy.dir > 0 && Math.abs(pcy - ecy) < SIGHT_HALF &&
-      !gateBlocks(ecx, pcx);
-    const dist = Math.hypot(dx, pcy - ecy);
-    const seen = inFront && dist < SIGHT_RANGE;
-    const heard = dist < HEAR_RANGE && Math.abs(p.vx) > 40 && !p.onGround ? false :
-      dist < HEAR_RANGE && Math.abs(p.vx) > 40;
-    const alerted = seen || heard || enemy.state === 'alert' && dist < 300;
+  function hurtPlayer() {
+    if (player.invulnT > 0) return;
+    player.hearts -= 1;
+    player.invulnT = 0.9;
+    const away = (player.x + player.w / 2) < (enemy.x + enemy.w / 2) ? -1 : 1;
+    player.vx = away * 330;
+    player.vy = -280;
+    player.onGround = false;
+    playHit();
+    updateHearts();
+    if (player.hearts <= 0) resetRoom();
+  }
 
-    if (enemy.state !== 'alert' && enemy.state !== 'down' && alerted) {
-      enemy.state = 'alert';
-      enemy.alertT = 3;
-      playAlert();
-    }
-
-    if (enemy.state === 'down') {
-      enemy.x = clamp(enemy.x, ENEMY_MIN, ENEMY_MAX);
+  function attack() {
+    if (player.climbing || player.attackGap > 0) return;
+    player.attackT = ATTACK_TIME;
+    player.attackGap = ATTACK_GAP;
+    if (enemy.state === 'down') return;
+    const reach = {
+      x: player.facing > 0 ? player.x + player.w - 6 : player.x - ATTACK_REACH + 6,
+      y: player.y - 4,
+      w: ATTACK_REACH,
+      h: player.h + 8,
+    };
+    if (!overlaps(reach, enemy)) {
+      // a loud miss can still get the guard's attention
+      const d = Math.hypot((player.x + player.w / 2) - (enemy.x + enemy.w / 2),
+                           (player.y + player.h / 2) - (enemy.y + enemy.h / 2));
+      if (enemy.state === 'calm' && d < 150) notice();
       return;
     }
-
-    if (enemy.state === 'alert') {
-      enemy.alertT -= dt;
-      if (enemy.alertT <= 0) enemy.state = 'calm';
-    }
-
-    const speed = enemy.state === 'alert' ? ENEMY_CHASE : ENEMY_SPEED;
-    if (enemy.state === 'alert' && !gateBlocks(ecx, pcx)) {
-      enemy.dir = dx > 0 ? 1 : -1;
-    }
-    let nx = enemy.x + enemy.dir * speed * dt;
-    if (nx < ENEMY_MIN) { nx = ENEMY_MIN; enemy.dir = 1; }
-    if (nx + enemy.w > ENEMY_MAX) { nx = ENEMY_MAX - enemy.w; enemy.dir = -1; }
-    enemy.x = nx;
-
-    if (enemy.state === 'alert' && p.hearts > 0) {
-      enemy.attackT -= dt;
-      if (enemy.attackT <= 0 && overlaps(enemyRect(), p)) {
-        player.hurt(1);
-        enemy.attackT = 1;
-      }
-    }
-  }
-
-  function dmgEnemy(amount, sneak) {
-    enemy.hp -= amount;
-    enemy.hitFlash = 0.25;
+    const sneak = enemy.state === 'calm';
+    enemy.hp -= sneak ? SNEAK_HITS : HIT_DAMAGE;
+    enemy.hitFlash = 0.15;
     playHit();
-    if (sneak) { enemy.state = 'alert'; enemy.alertT = 3; }
     if (enemy.hp <= 0) {
       enemy.state = 'down';
       enemy.alertT = 0;
       playBurnout();
+    } else {
+      notice();
     }
   }
 
-  function hitEnemy() {
-    if (enemy.hp <= 0) return;
-    tick; // placeholder removed
+  function gateBlocks(ax, bx) {
+    if (gate.open) return false;
+    return Math.min(ax, bx) < gate.x + gate.w && Math.max(ax, bx) > gate.x;
   }
+
+  function enemyStep(dt) {
+    const e = enemy;
+    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+    if (e.burnT > 0) e.burnT = Math.max(0, e.burnT - dt);
+    if (e.state === 'down') return;
+    if (e.attackT > 0) e.attackT = Math.max(0, e.attackT - dt);
+
+    const pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
+    const ecx = e.x + e.w / 2, ecy = e.y + e.h / 2;
+    const dx = pcx - ecx, dy = pcy - ecy;
+    const dist = Math.hypot(dx, dy);
+    const blocked = gateBlocks(pcx, ecx);   // the closed gate hides the player
+
+    // fire scares the guard: he runs away from a carried flame
+    if (player.torch > 0 && dist < 170) {
+      e.state = 'flee';
+      e.dir = dx < 0 ? 1 : -1;
+    } else if (e.state === 'flee') {
+      e.state = 'alert';
+      e.alertT = 2.5;
+    }
+
+    if (e.state === 'calm') {
+      // sight in front of the guard
+      const inFront = !blocked && dx * e.dir > 0 && Math.abs(dx) <= SIGHT_RANGE && Math.abs(dy) <= SIGHT_HALF;
+      // sound: running feet or a jump close by
+      const heard = dist < HEAR_RANGE && (Math.abs(player.vx) > 140 || !player.onGround);
+      if (inFront || heard) notice();
+    }
+
+    if (e.state === 'calm') {
+      e.vx = e.dir * ENEMY_SPEED;
+    } else if (e.state === 'flee') {
+      e.vx = e.dir * 190;
+    } else {   // alert
+      if (dist < 300 && !blocked) {
+        e.dir = dx < 0 ? -1 : 1;
+        e.alertT = 3;
+      }
+      e.alertT -= dt;
+      if (e.alertT <= 0) e.state = 'calm';
+      const near = Math.abs(dx) < 42 && Math.abs(dy) < 60 && !inWater();
+      if (near && e.attackT <= 0) {
+        e.attackT = 1.1;
+        hurtPlayer();
+      }
+      e.vx = near || e.state === 'calm' ? 0 : e.dir * ENEMY_CHASE;
+    }
+
+    e.x += e.vx * dt;
+    if (e.x <= ENEMY_MIN) { e.x = ENEMY_MIN; if (e.state === 'calm') e.dir = 1; }
+    if (e.x >= ENEMY_MAX) { e.x = ENEMY_MAX; if (e.state === 'calm') e.dir = -1; }
+  }
+
+  // ---------- main step ----------
+  function step(dt) {
+    clock += dt;
+
+    // active colliders: burnt solids can be passed, an open gate can be passed
+    colsBase = solids.concat(fires.filter((o) => o.solid && o.state !== 'burnt'));
+    if (!gate.open) colsBase.push(gate);
+    playerColsDyn = colsBase.concat(boxes);
+
+    if (pressed.has('KeyM')) toggleMute();
+    if (pressed.has('KeyR')) resetRoom();
+    if (pressed.has('KeyF')) toggleMagnet();
+    if (pressed.has('KeyG')) useFlame();
+    if (pressed.has('KeyJ')) attack();
+
+    if (player.attackT > 0) player.attackT = Math.max(0, player.attackT - dt);
+    if (player.attackGap > 0) player.attackGap = Math.max(0, player.attackGap - dt);
+    if (player.invulnT > 0) player.invulnT = Math.max(0, player.invulnT - dt);
+
+    if (!player.climbing && keys.has('KeyE') && player.stamina > 5) tryGrabWall();
+
+    if (player.climbing) stepClimb(dt);
+    else stepMove(dt);
+
+    // water puts out the carried flame
+    const wet = inWater();
+    if (wet && !wasWet) playSplash();
+    if (wet && player.torch > 0) player.torch = 0;
+    wasWet = wet;
+
+    stepBoxes(dt);
+    // the gate opens for the box on the plate, and stays open while the player is in the doorway
+    gate.open = (overlaps(trialBox, PLATE) && !trialBox.held) || overlaps(player, gate);
+    fireStep(dt);
+    enemyStep(dt);
+    if (player.torch > 0) player.torch = Math.max(0, player.torch - dt);
+
+    if (player.onGround && !player.climbing) {
+      player.stamina = Math.min(100, player.stamina + REGEN * dt);
+    }
+    player.stamina = Math.max(0, player.stamina);
+
+    // trial timer: starts when the player enters the trial, stops at the exit
+    if (!trial.started && player.x + player.w / 2 >= TRIAL_START_X) {
+      trial.started = true;
+      trial.time = 0;
+    }
+    if (trial.started && !trial.done) trial.time += dt;
+
+    checkGoals();
+    updateTimer();
+
+    // safety net: never fall out of the world
+    if (player.y > WORLD_H + 120) resetRoom();
+
+    // camera
+    const tx = clamp(player.x + player.w / 2 - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+    const ty = clamp(player.y + player.h / 2 - VIEW_H / 2 - 10, 0, WORLD_H - VIEW_H);
+    const s = 1 - Math.exp(-6 * dt);
+    cam.x += (tx - cam.x) * s;
+    cam.y += (ty - cam.y) * s;
+
+    soundStep(dt);
+    pressed.clear();
+  }
+
+  // ---------- render ----------
+  function sign(text, x, y, color) {
+    ctx.fillStyle = color || '#7f8794';
+    ctx.font = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(text, x, y);
+  }
+
+  function drawPlayer() {
+    const cx = player.x + player.w / 2;
+    const cy = player.y + player.h / 2;
+
+    if (player.gliding) {
+      ctx.fillStyle = '#cdd5e0';
+      ctx.beginPath();
+      ctx.moveTo(cx - 38, cy - 32);
+      ctx.quadraticCurveTo(cx, cy - 54, cx + 38, cy - 32);
+      ctx.quadraticCurveTo(cx, cy - 26, cx - 38, cy - 32);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(205, 213, 224, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 32, cy - 31);
+      ctx.lineTo(cx, cy - 20);
+      ctx.lineTo(cx + 32, cy - 31);
+      ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.globalAlpha = player.invulnT > 0 && Math.floor(clock * 20) % 2 ? 0.35 : 1;   // blink after a hit
+    ctx.translate(cx, cy);
+    if (player.facing < 0) ctx.scale(-1, 1);
+    ctx.fillStyle = '#e6ebf2';
+    roundRect(ctx, -14, -22, 28, 44, 9);
+    ctx.fill();
+    ctx.fillStyle = '#aab3bf';
+    ctx.fillRect(-14, 6, 28, 6);
+    ctx.fillStyle = '#242a32';
+    ctx.fillRect(3, -13, 6, 7);
+    ctx.restore();
+
+    // strike
+    if (player.attackT > 0) {
+      const out = ATTACK_REACH * (1 - player.attackT / ATTACK_TIME * 0.45);
+      ctx.strokeStyle = 'rgba(230, 235, 242, 0.85)';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx + player.facing * 14, cy - 2);
+      ctx.lineTo(cx + player.facing * (14 + out), cy);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+
+    // carried flame and its timer
+    if (player.torch > 0) {
+      drawFlame(cx, player.y + 2, 18, 28, 1.3);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+      ctx.fillRect(cx - 17, player.y - 44, 34, 5);
+      ctx.fillStyle = '#ff8a3d';
+      ctx.fillRect(cx - 16, player.y - 43, 32 * clamp(player.torch / TORCH_TIME, 0, 1), 3);
+    }
+
+    // stamina ring
+    if (player.stamina < 99.5 || player.climbing || player.gliding) {
+      const sx = cx, sy = player.y - 18, r = 13;
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      const frac = clamp(player.stamina / 100, 0, 1);
+      ctx.strokeStyle = frac > 0.4 ? '#7bd88f' : frac > 0.15 ? '#f0c15a' : '#ef6a5e';
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+  }
+
+  function drawBox(b) {
+    const pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
+    const bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
+    const dist = Math.hypot(pcx - bcx, pcy - bcy);
+
+    if (b.held) {
+      ctx.strokeStyle = 'rgba(159, 211, 255, 0.6)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(pcx, pcy);
+      ctx.lineTo(bcx, bcy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (dist <= MAG_RANGE) {
+      ctx.strokeStyle = 'rgba(159, 211, 255, 0.22)';
+      ctx.lineWidth = 3;
+      roundRect(ctx, b.x - 8, b.y - 8, b.w + 16, b.h + 16, 12);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#9aa4b0';
+    roundRect(ctx, b.x, b.y, b.w, b.h, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#69727e';
+    ctx.lineWidth = 3;
+    roundRect(ctx, b.x, b.y, b.w, b.h, 6);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(40, 46, 54, 0.32)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(b.x + 11, b.y + 11);
+    ctx.lineTo(b.x + b.w - 11, b.y + b.h - 11);
+    ctx.moveTo(b.x + b.w - 11, b.y + 11);
+    ctx.lineTo(b.x + 11, b.y + b.h - 11);
+    ctx.stroke();
+
+    ctx.fillStyle = '#d6dde6';
+    for (const [ox, oy] of [[9, 9], [b.w - 9, 9], [9, b.h - 9], [b.w - 9, b.h - 9]]) {
+      ctx.beginPath();
+      ctx.arc(b.x + ox, b.y + oy, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawFlame(cx, baseY, w, h, seed) {
+    const t = clock * 8 + seed;
+    const sway = Math.sin(t) * w * 0.12;
+    const tipH = h * (0.9 + 0.1 * Math.sin(t * 1.7));
+    ctx.fillStyle = '#ff7a2f';
+    ctx.beginPath();
+    ctx.moveTo(cx - w / 2, baseY);
+    ctx.quadraticCurveTo(cx - w * 0.55, baseY - tipH * 0.55, cx + sway, baseY - tipH);
+    ctx.quadraticCurveTo(cx + w * 0.55, baseY - tipH * 0.55, cx + w / 2, baseY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.26, baseY);
+    ctx.quadraticCurveTo(cx - w * 0.3, baseY - tipH * 0.3, cx + sway * 0.5, baseY - tipH * 0.6);
+    ctx.quadraticCurveTo(cx + w * 0.3, baseY - tipH * 0.3, cx + w * 0.26, baseY);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawUpdraft(o) {
+    const x = o.x - UPDRAFT_PAD, w = o.w + UPDRAFT_PAD * 2;
+    const top = Math.max(o.y - UPDRAFT_H, -30);
+    const g = ctx.createLinearGradient(0, o.y, 0, top);
+    g.addColorStop(0, 'rgba(255, 150, 70, 0.18)');
+    g.addColorStop(1, 'rgba(255, 150, 70, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, top, w, o.y - top);
+    ctx.strokeStyle = 'rgba(255, 196, 130, 0.4)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      const ph = (clock * 0.5 + i / 3) % 1;
+      const yy = o.y - 24 - ph * (o.y - top - 40);
+      const xx = x + w * (0.25 + 0.25 * i);
+      ctx.beginPath();
+      ctx.moveTo(xx, yy);
+      ctx.lineTo(xx, yy - 14);
+      ctx.stroke();
+    }
+  }
+
+  function drawBrazier(b) {
+    ctx.fillStyle = '#3b4047';
+    ctx.fillRect(b.x + 8, b.y + 24, 6, 10);
+    ctx.fillRect(b.x + b.w - 14, b.y + 24, 6, 10);
+    ctx.fillStyle = '#565d67';
+    ctx.beginPath();
+    ctx.moveTo(b.x - 2, b.y);
+    ctx.lineTo(b.x + b.w + 2, b.y);
+    ctx.lineTo(b.x + b.w - 8, b.y + 26);
+    ctx.lineTo(b.x + 8, b.y + 26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#6c7480';
+    ctx.fillRect(b.x - 4, b.y - 5, b.w + 8, 7);
+    drawFlame(b.cx, b.y - 2, 26, 34, 0);
+    drawFlame(b.cx - 8, b.y - 2, 18, 24, 2);
+    drawFlame(b.cx + 9, b.y - 2, 18, 22, 4);
+  }
+
+  function drawFires() {
+    for (const o of fires) {
+      const cx = o.x + o.w / 2;
+      if (o.kind === 'grass') {
+        if (o.state === 'burnt') {
+          ctx.fillStyle = '#2b2f35';
+          ctx.fillRect(o.x + 3, o.y + o.h - 6, o.w - 6, 6);
+          continue;
+        }
+        ctx.fillStyle = o.state === 'burning' ? '#4a4036' : '#69765a';
+        for (let i = 0; i < 3; i++) {
+          const bx = o.x + 5 + i * (o.w - 10) / 2;
+          ctx.beginPath();
+          ctx.moveTo(bx - 4, o.y + o.h);
+          ctx.lineTo(bx + (i - 1) * 2, o.y - 8);
+          ctx.lineTo(bx + 4, o.y + o.h);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (o.state === 'burning') drawFlame(cx, o.y + o.h, o.w, 36, o.x);
+      } else if (o.kind === 'thorn') {
+        if (o.state === 'burnt') {
+          ctx.fillStyle = '#2b2f35';
+          ctx.fillRect(o.x - 4, o.y + o.h - 8, o.w + 8, 8);
+          continue;
+        }
+        ctx.strokeStyle = o.state === 'burning' ? '#3b332c' : '#4f4b43';
+        ctx.lineWidth = 5;
+        ctx.lineJoin = 'round';
+        for (let i = 0; i < 5; i++) {
+          const bx = o.x + 7 + i * (o.w - 14) / 4;
+          const sway = (i % 2 ? 1 : -1) * 6;
+          ctx.beginPath();
+          ctx.moveTo(bx, o.y + o.h);
+          ctx.lineTo(bx + sway, o.y + o.h * 0.62);
+          ctx.lineTo(bx - sway, o.y + o.h * 0.34);
+          ctx.lineTo(bx + sway * 0.6, o.y + 6 + (i % 3) * 6);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#7d7a70';
+        for (let i = 0; i < 6; i++) {
+          const sx = o.x + 8 + i * (o.w - 16) / 5;
+          const sy = o.y + 34 + ((i * 37) % 70);
+          ctx.beginPath();
+          ctx.moveTo(sx - 4, sy);
+          ctx.lineTo(sx, sy - 9);
+          ctx.lineTo(sx + 4, sy);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (o.state === 'burning') {
+          drawFlame(cx - 10, o.y + o.h, 34, 70, o.x);
+          drawFlame(cx + 10, o.y + o.h, 34, 96, o.x + 17);
+          drawFlame(cx, o.y + o.h, 30, 54, o.x + 5);
+        }
+      } else if (o.kind === 'wood') {
+        if (o.state === 'burnt') {
+          ctx.fillStyle = '#2b2f35';
+          ctx.fillRect(o.x - 2, o.y + o.h - 10, o.w + 4, 10);
+          continue;
+        }
+        ctx.fillStyle = o.state === 'burning' ? '#4b3b2b' : '#7a6a55';
+        ctx.fillRect(o.x, o.y, o.w, o.h);
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.lineWidth = 2;
+        for (let y = o.y + 24; y < o.y + o.h - 6; y += 26) {
+          ctx.beginPath();
+          ctx.moveTo(o.x + 2, y);
+          ctx.lineTo(o.x + o.w - 2, y);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#584a3a';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(o.x + 2, o.y + 2, o.w - 4, o.h - 4);
+        if (o.state === 'burning') {
+          for (let y = o.y + o.h; y > o.y + 20; y -= 64) {
+            drawFlame(cx + Math.sin(y * 0.07) * 6, y, o.w + 8, 46, o.x + y);
+          }
+        }
+      }
+    }
+  }
+
+  function drawEnemy() {
+    const e = enemy;
+    if (e.state === 'down') {
+      ctx.fillStyle = '#3c434d';
+      roundRect(ctx, e.x - 6, GROUND_Y - 14, e.w + 12, 14, 6);
+      ctx.fill();
+      if (e.burnT > 0) drawFlame(e.x + e.w / 2, GROUND_Y - 6, 34, 44, 9);
+      return;
+    }
+    const cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+
+    // sight cone while calm
+    if (e.state === 'calm') {
+      ctx.fillStyle = 'rgba(255, 209, 102, 0.07)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + e.dir * SIGHT_RANGE, cy - SIGHT_HALF);
+      ctx.lineTo(cx + e.dir * SIGHT_RANGE, cy + SIGHT_HALF);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(e.dir, 1);
+    ctx.fillStyle = e.hitFlash > 0 ? '#ffd9d0' : e.state === 'alert' ? '#8a5a5a' : e.state === 'flee' ? '#7d7a8a' : '#58616d';
+    roundRect(ctx, -15, -23, 30, 46, 9);
+    ctx.fill();
+    ctx.fillStyle = '#3a4048';
+    ctx.fillRect(-15, 7, 30, 6);
+    ctx.fillStyle = e.state === 'alert' ? '#ff6b5c' : '#ffd166';
+    ctx.fillRect(3, -14, 7, 6);
+    ctx.restore();
+
+    if (e.state === 'alert' || e.state === 'flee') {
+      ctx.fillStyle = e.state === 'alert' ? '#ffd166' : '#9fd3ff';
+      ctx.font = '800 18px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('!', cx, e.y - 10);
+    }
+    if (e.burnT > 0) drawFlame(cx, e.y + 10, 34, 54, 5);
+  }
+
+  function drawGate() {
+    const g = gate;
+    const h = g.open ? 8 : g.h;
+    const y = GROUND_Y - h;
+    ctx.fillStyle = g.open ? '#4d6b57' : '#5e6672';
+    ctx.fillRect(g.x, y, g.w, h);
+    if (!g.open) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      for (let yy = y + 14; yy < GROUND_Y - 8; yy += 20) ctx.fillRect(g.x + 3, yy, g.w - 6, 4);
+    }
+    ctx.fillStyle = g.open ? '#7bd88f' : '#9aa4b0';
+    ctx.fillRect(g.x, y, g.w, 4);
+  }
+
+  function drawPlate() {
+    ctx.fillStyle = gate.open ? '#7bd88f' : '#8b93a0';
+    ctx.fillRect(PLATE.x, PLATE.y, PLATE.w, PLATE.h);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+    ctx.fillRect(PLATE.x + 4, PLATE.y + 1, PLATE.w - 8, 2);
+  }
+
+  function drawWater() {
+    ctx.fillStyle = 'rgba(80, 150, 210, 0.55)';
+    ctx.fillRect(WATER.x, WATER.y, WATER.w, WATER.h + 2);
+    ctx.strokeStyle = 'rgba(180, 225, 255, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i <= WATER.w; i += 8) {
+      const yy = WATER.y + 4 + Math.sin(clock * 3 + i * 0.08) * 1.5;
+      if (i === 0) ctx.moveTo(WATER.x + i, yy); else ctx.lineTo(WATER.x + i, yy);
+    }
+    ctx.stroke();
+  }
+
+  function drawExit() {
+    const e = EXIT;
+    ctx.fillStyle = '#171a1e';
+    ctx.fillRect(e.x, e.y, e.w, e.h);
+    ctx.fillStyle = goalTrial ? 'rgba(123, 216, 143, 0.32)' : 'rgba(123, 216, 143, 0.12)';
+    ctx.fillRect(e.x + 6, e.y + 6, e.w - 12, e.h - 6);
+    ctx.strokeStyle = goalTrial ? '#7bd88f' : '#8e96a3';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(e.x, e.y, e.w, e.h);
+    sign('EXIT', e.x + e.w / 2, e.y - 12, '#7bd88f');
+  }
+
+  function render() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = '#202226';
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    ctx.save();
+    ctx.translate(-cam.x, -cam.y);
+
+    // soft grid on the back wall
+    ctx.strokeStyle = '#262a30';
+    ctx.lineWidth = 2;
+    const gx0 = Math.floor(cam.x / 200) * 200;
+    for (let x = gx0; x <= cam.x + VIEW_W + 200; x += 200) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD_H); ctx.stroke();
+    }
+    for (let y = 0; y <= WORLD_H; y += 200) {
+      ctx.beginPath(); ctx.moveTo(cam.x - 20, y); ctx.lineTo(cam.x + VIEW_W + 20, y); ctx.stroke();
+    }
+
+    // faint room name on the back wall
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+    ctx.font = '900 150px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('WHITE ROOM', 1300, 150);
+
+    // hints written in the room
+    sign('A / D  move      W  jump', 300, 580);
+    sign('Hold F  pull metal', 450, 518, '#a4adba');
+    sign('Hold E  climb', 760, 180, '#a4adba');
+    sign('Hold Space in air  glide', 1000, 250, '#a4adba');
+    sign('HIGH LEDGE', 1530, 282, '#c9a35a');
+    sign('G  take fire at the brazier', 1870, 540, '#a4adba');
+    sign('Fire spreads on grass and wood', 2030, 426, '#a4adba');
+    sign('Hot air lifts the glider', 2400, 540, '#a4adba');
+    sign('FIRE LEDGE', 2530, 122, '#e08a55');
+    sign('TRIAL', 2650, 570, '#ffd166');
+    sign('Hold E  climb', 2780, 400, '#a4adba');
+    sign('Pull the box onto the plate', 3100, 540, '#a4adba');
+    sign('Fire scares the guard. Water stops him.', 3485, 330, '#a4adba');
+    sign('J  attack from behind while he is calm', 3485, 356, '#a4adba');
+    sign('Water puts out your flame', 3635, 545, '#a4adba');
+
+    // hot air columns rise behind the room
+    for (const o of fires) if (o.state === 'burning') drawUpdraft(o);
+
+    // solids
+    for (const s of solids) {
+      if (s.climb) {
+        ctx.fillStyle = '#555c67';
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        ctx.fillStyle = '#69717d';
+        ctx.fillRect(s.x, s.y, s.w, 5);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+        ctx.lineWidth = 2;
+        for (let y = s.y + 28; y < s.y + s.h - 10; y += 22) {
+          ctx.beginPath();
+          ctx.moveTo(s.x + 12, y);
+          ctx.lineTo(s.x + s.w - 12, y);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+        ctx.fillRect(s.x, s.y, 4, s.h);
+        ctx.fillRect(s.x + s.w - 4, s.y, 4, s.h);
+      } else {
+        ctx.fillStyle = '#3d424a';
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        ctx.fillStyle = '#626a76';
+        ctx.fillRect(s.x, s.y, s.w, 4);
+      }
+    }
+
+    // bonus star on the shelf
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(260, 443);
+    ctx.lineTo(269, 452);
+    ctx.lineTo(260, 461);
+    ctx.lineTo(251, 452);
+    ctx.closePath();
+    ctx.fill();
+
+    // goal flag on the high ledge
+    ctx.fillStyle = '#8e96a3';
+    ctx.fillRect(1528, 292, 4, 68);
+    ctx.fillStyle = '#ffb454';
+    ctx.beginPath();
+    ctx.moveTo(1532, 294);
+    ctx.lineTo(1570, 306);
+    ctx.lineTo(1532, 318);
+    ctx.closePath();
+    ctx.fill();
+
+    // fire goal flag on the fire ledge
+    ctx.fillStyle = '#8e96a3';
+    ctx.fillRect(2528, 132, 4, 68);
+    ctx.fillStyle = '#ff7a2f';
+    ctx.beginPath();
+    ctx.moveTo(2532, 134);
+    ctx.lineTo(2570, 146);
+    ctx.lineTo(2532, 158);
+    ctx.closePath();
+    ctx.fill();
+
+    drawExit();
+    drawPlate();
+    drawGate();
+    drawWater();
+    drawBrazier(BRAZIER);
+    drawBrazier(TRIAL_BRAZIER);
+    drawFires();
+    for (const b of boxes) drawBox(b);
+    drawEnemy();
+    drawPlayer();
+
+    ctx.restore();
+  }
+
+  // ---------- boot ----------
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = VIEW_W * dpr;
+  canvas.height = VIEW_H * dpr;
+
+  function fit() {
+    const s = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
+    canvas.style.width = VIEW_W * s + 'px';
+    canvas.style.height = VIEW_H * s + 'px';
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  // small debug hook for tests and tuning
+  window.__whiteRoom = {
+    player, box: mainBox, boxes, enemy, trial, gate, cam,
+    state: () => ({
+      x: player.x, y: player.y, vx: player.vx, vy: player.vy,
+      onGround: player.onGround, climbing: player.climbing, gliding: player.gliding,
+      stamina: Math.round(player.stamina), facing: player.facing, torch: Math.round(player.torch),
+      hearts: player.hearts,
+      boxes: boxes.map((b) => ({ x: Math.round(b.x), y: Math.round(b.y), held: b.held })),
+      enemy: { x: Math.round(enemy.x), state: enemy.state, hp: enemy.hp, dir: enemy.dir },
+      gateOpen: gate.open,
+      trial: { started: trial.started, time: +trial.time.toFixed(2), done: trial.done },
+      fires: fires.map((o) => o.kind + ':' + o.state),
+      goalLedge, goalShelf, goalFire, goalTrial,
+    }),
+    sound: () => ({
+      ctx: sound.ctx ? sound.ctx.state : 'none',
+      muted: sound.muted,
+      wind: sound.windGain ? +sound.windGain.gain.value.toFixed(4) : 0,
+      fire: sound.fireGain ? +sound.fireGain.gain.value.toFixed(4) : 0,
+      counts: { ...sound.counts },
+    }),
+  };
+
+  let last = performance.now();
+  let acc = 0;
+  function frame(now) {
+    acc += Math.min(0.1, (now - last) / 1000);
+    last = now;
+    let guard = 0;
+    while (acc >= STEP && guard++ < 8) {
+      step(STEP);
+      acc -= STEP;
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+  resetRoom();
+  requestAnimationFrame(frame);
+})();
 </script>
 </body>
 </html>
